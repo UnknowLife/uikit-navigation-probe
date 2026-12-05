@@ -16,10 +16,12 @@ fi
 xcodebuild -version | tee "$out/xcode.txt"
 xcrun --sdk iphonesimulator --show-sdk-version | tee -a "$out/xcode.txt"
 xcrun simctl list devices available --json > "$out/available-devices.json"
-python3 - "$out/available-devices.json" > "$out/device-plan.tsv" <<'PY'
+xcrun simctl list devicetypes --json > "$out/device-types.json"
+python3 - "$out/available-devices.json" "$out/device-types.json" > "$out/device-plan.tsv" <<'PY'
 import json,re,sys
 
 devices = json.load(open(sys.argv[1]))["devices"]
+type_by_name = {d["name"]: d["identifier"] for d in json.load(open(sys.argv[2]))["devicetypes"]}
 families = {
   "small": ["iPhone 17e", "iPhone 16e", "iPhone 15", "iPhone 13 mini", "iPhone 16"],
   "medium": ["iPhone Air", "iPhone 18 Pro", "iPhone 17", "iPhone 17 Pro", "iPhone 16 Pro"],
@@ -40,12 +42,12 @@ for family, names in families.items():
     name = next((name for name in names if name in by_name and name not in planned), None)
     if name:
         d=by_name[name]; planned.add(name)
-        print(f"{family}\t{name}\t{d['udid']}\t{runtime}")
+        print(f"{family}\t{name}\t{d.get('deviceTypeIdentifier') or type_by_name[name]}\t{runtime}")
 for name,d in sorted(by_name.items()):
     if len(planned)>=3: break
     if name not in planned:
         planned.add(name)
-        print(f"extra{len(planned)}\t{name}\t{d['udid']}\t{runtime}")
+        print(f"extra{len(planned)}\t{name}\t{d.get('deviceTypeIdentifier') or type_by_name[name]}\t{runtime}")
 PY
 cat "$out/device-plan.tsv"
 if [[ "$profile" == diagnosis ]]; then
@@ -106,15 +108,26 @@ capture() {
 fail=0
 themes=(light)
 if [[ "$profile" == matrix ]]; then themes=(light dark); fi
-while IFS=$'\t' read -r size model id runtime; do
+while IFS=$'\t' read -r size model device_type runtime; do
   echo "DEVICE $size $model $runtime"
-  if ! limited 150 xcrun simctl bootstatus "$id" -b; then
-    echo "BOOT_FAILED $model" | tee -a "$out/capture.log"
+  # Reuse the installed runtime, not the preconfigured device and its data.
+  if ! id=$(limited 30 xcrun simctl create "UIKit Probe $size" "$device_type" "$runtime"); then
+    echo "CREATE_FAILED $model" | tee -a "$out/capture.log"
     fail=1
-    xcrun simctl shutdown "$id" || :
     continue
   fi
-  if ! limited 75 xcrun simctl install "$id" "$app"; then
+  if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+    echo "INVALID_DEVICE_IDENTIFIER $model" | tee -a "$out/capture.log"
+    fail=1
+    continue
+  fi
+  boot_log="$out/$size-boot.log"
+  if ! limited 150 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
+     grep -Fq "Data Migration Failed" "$boot_log"; then
+    tail -n 40 "$boot_log"
+    echo "BOOT_FAILED $model" | tee -a "$out/capture.log"
+    fail=1
+  elif ! limited 75 xcrun simctl install "$id" "$app"; then
     echo "INSTALL_FAILED $model" | tee -a "$out/capture.log"
     fail=1
   else
@@ -125,6 +138,8 @@ while IFS=$'\t' read -r size model id runtime; do
       done
     done
   fi
-  xcrun simctl shutdown "$id" || :
+  # Only clean up the simulator created above.
+  limited 20 xcrun simctl shutdown "$id" || :
+  limited 20 xcrun simctl delete "$id" || :
 done < "$out/selected.tsv"
 exit "$fail"
