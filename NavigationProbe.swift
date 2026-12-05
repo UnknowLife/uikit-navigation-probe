@@ -56,9 +56,7 @@ private func captureMarker() -> UIColor? {
     let args = ProcessInfo.processInfo.arguments
     guard args.contains("--mark-capture") else { return nil }
     let rgb: (CGFloat, CGFloat, CGFloat)
-    if args.contains("--selection-fill") { rgb = (0.94, 0.41, 0.08) }
-    else if args.contains("--selection-ink") { rgb = (0.07, 0.68, 0.66) }
-    else if args.contains("--render-compare") { rgb = (0.12, 0.76, 0.36) }
+    if args.contains("--render-compare") { rgb = (0.12, 0.76, 0.36) }
     else if args.contains("--diagnostic-scene") { rgb = (0.12, 0.76, 0.36) }
     else if args.contains("--diagnostic-paint") { rgb = (0.86, 0.22, 0.12) }
     else if args.contains("--anchored") { rgb = (0.68, 0.15, 0.82) }
@@ -158,10 +156,11 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
         tabBarMinimizeBehavior = .never
         delegate = self
         selectedTab = scenes[1]
-        configureSelectionProbe()
         print("UIKIT_SETUP viewDidLoad recolor=\(recolorProminent) compare=\(compareRendering)")
         fflush(nil)
         if recolorProminent {
+            // Keep the system selection capsule. Only the selected tab’s icon and title use this tint.
+            tabBar.tintColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
             // Paint only. The real system tab still handles focus, touch and selection.
             tintView.isUserInteractionEnabled = false
             tintView.accessibilityElementsHidden = true
@@ -178,35 +177,6 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
         }
     }
 
-
-    private func configureSelectionProbe() {
-        let arguments = ProcessInfo.processInfo.arguments
-        let paintFill = arguments.contains("--selection-fill")
-        guard paintFill || arguments.contains("--selection-ink") else { return }
-        let fill = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
-        let contrast = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
-        if !paintFill {
-            // Control: this should change the selected icon and title, not the pill.
-            tabBar.tintColor = fill
-            return
-        }
-        // Keep Apple's own indicator image and all other appearance settings.
-        func tuned(_ original: UITabBarAppearance) -> UITabBarAppearance {
-            let appearance = original.copy() as! UITabBarAppearance
-            appearance.selectionIndicatorTintColor = fill
-            for layout in [appearance.stackedLayoutAppearance,
-                           appearance.inlineLayoutAppearance,
-                           appearance.compactInlineLayoutAppearance] {
-                layout.selected.iconColor = contrast
-                layout.selected.titleTextAttributes[.foregroundColor] = contrast
-            }
-            return appearance
-        }
-        tabBar.standardAppearance = tuned(tabBar.standardAppearance)
-        if let scrollEdge = tabBar.scrollEdgeAppearance {
-            tabBar.scrollEdgeAppearance = tuned(scrollEdge)
-        }
-    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

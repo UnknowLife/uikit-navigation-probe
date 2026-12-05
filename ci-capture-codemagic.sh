@@ -182,7 +182,6 @@ target = {
     "reference": (31, 143, 219), "anchored": (173, 38, 209),
     "diagnostic-paint": (219, 56, 31), "diagnostic-scene": (31, 194, 92),
     "render-compare": (31, 194, 92),
-    "selection-fill": (240, 105, 20), "selection-ink": (18, 173, 168),
 }[sys.argv[2]]
 with Image.open(sys.argv[1]) as image:
     pixels = image.convert("RGB")
@@ -194,14 +193,13 @@ PY
 }
 
 capture() {
-  local id=$1 theme=$2 mode=$3 name=$4 variant=${5:-} prefix="$out/$4-$2-$3" ready attempt image_ready=0
+  local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready attempt image_ready=0
   local marker="UIKIT_PROBE mode=$mode window=" max_wait=20 readiness=UIKIT_CAPTURE_READY capture_hierarchy=0
   limited 45 xcrun simctl ui "$id" appearance "$theme" || return 1
   limited 20 xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
   if [[ "$mode" == anchored ]]; then args+=(--trace-legacy); fi
-  if [[ -n "$variant" ]]; then args+=("--$variant"); fi
   if [[ "$mode" == anchored || "$mode" == render-compare ]]; then
     readiness=UIKIT_SAMPLE_READY
     capture_hierarchy=1
@@ -224,7 +222,7 @@ capture() {
   for attempt in 1 2 3 4; do
     sleep 2
     if limited 20 xcrun simctl io "$id" screenshot "$prefix.png" &&
-       capture_marker_visible "$prefix.png" "${variant:-$mode}"; then
+       capture_marker_visible "$prefix.png" "$mode"; then
       image_ready=1
       break
     fi
@@ -244,7 +242,7 @@ capture() {
 
 
 run_case() {
-  local size=$1 model=$2 id=$3 runtime=$4 theme mode variant fail=0
+  local size=$1 model=$2 id=$3 runtime=$4 theme mode fail=0
   local boot_log="$out/$size-boot.log"
   echo "DEVICE $size $model $runtime"
   if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
@@ -273,13 +271,8 @@ run_case() {
       if ! capture "$id" "$theme" "$mode" "$size"; then ready=0; fail=1; fi
     done
     if [[ "$ready" -eq 1 ]]; then
-      "$probe_python" "$src/render-evidence.py" "$out/$size-$theme-anchored" anchored --verify \
+      "$probe_python" "$src/render-evidence.py" "$out/$size-$theme-anchored" anchored --verify --verify-selection \
         | tee "$out/$size-$theme-verification-samples.txt" || fail=1
-    fi
-    if [[ "${PROBE_SELECTION_PILL:-0}" == 1 ]]; then
-      for variant in selection-ink selection-fill; do
-        if ! capture "$id" "$theme" anchored "$size-$variant" "$variant"; then fail=1; fi
-      done
     fi
   done
   return "$fail"

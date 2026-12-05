@@ -27,3 +27,9 @@ For local operation on macOS with Xcode 27 and a compatible iOS simulator:
 Pixel checks and synthetic hit identity do not prove physical taps, animations,
 gestures, accessibility, or visibility under the keyboard and presentations.
 A diagnostic run is not an app acceptance test.
+
+## Accepted colors
+
+The selected tab keeps Apple's own Liquid Glass capsule and uses a black icon and title in Light Mode, white in Dark Mode. The separate Plus uses the opposite foreground and background colors in the two modes. Apple's frame, not a hard-coded offset, determines its position.
+
+This isolated visual runner does not substitute for app integration or interaction testing.

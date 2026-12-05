@@ -101,4 +101,28 @@ if verify:
                       for p in pixels.get_flattened_data())
         if matched < 30:
             raise SystemExit("Wrong reference screenshot")
+    if "--verify-selection" in sys.argv[3:]:
+        def selection_frame(contents):
+            matches = re.findall(rf"^UIKIT_SELECTED_FRAME Optional\({rect_regex}\)$", contents, re.M)
+            if not matches:
+                raise ValueError("Selected native tab frame is missing")
+            return tuple(map(float, matches[-1]))
+
+        selected = selection_frame(log)
+        original = selection_frame(Path(reference_prefix + ".log").read_text())
+        if any(abs(a - b) > 0.1 for a, b in zip(selected, original)):
+            raise SystemExit(f"Native selected-tab frame changed: {original} -> {selected}")
+        ax, ay, aw, ah = selected
+        if not (aw > 0 and ah > 0 and wx <= ax and wy <= ay and ax+aw <= wx+ww and ay+ah <= wy+wh):
+            raise SystemExit("Selected item frame lies outside the captured window")
+        # Square SF Symbol in the fixture's second tab; measure its center, not the capsule.
+        with Image.open(prefix + ".png") as image:
+            pixels = image.convert("RGB")
+            sx, sy = pixels.width / ww, pixels.height / wh
+            cx, cy = round((ax-wx+aw*0.5)*sx), round((ay-wy+ah*0.35)*sy)
+            patch = [pixels.getpixel((cx+dx, cy+dy)) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
+            good = sum(min(rgb) >= 210 if dark else max(rgb) <= 40 for rgb in patch)
+            if good < 8:
+                raise SystemExit(f"Selected SF Symbol is not monochrome theme contrast: {patch}")
+        print(f"SELECTION VERIFIED: Apple's frame {selected}; lower screen gap {wh-frame[1]-frame[3]:.2f} pt")
     print("VERIFIED: same native geometry, correct theme contrast, and synthetic hit guard")
