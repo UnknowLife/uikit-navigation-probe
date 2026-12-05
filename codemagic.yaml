@@ -1,8 +1,8 @@
 workflows:
   uikit-probe:
-    name: UIKit navigation probe (iOS 27.0 / Xcode 27.1)
+    name: UIKit classic iPhone visual matrix (iOS 27.0)
     instance_type: mac_mini_m2
-    max_build_duration: 10
+    max_build_duration: 55
     environment:
       xcode: '27.1'
     scripts:
@@ -11,14 +11,15 @@ workflows:
           set -e
           python3 -m venv "$CM_BUILD_DIR/.probe-venv"
           "$CM_BUILD_DIR/.probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
-      - name: Verify the simulator and verify the initialization fix
+      - name: Run the classic iPhone screenshot matrix
         script: |
           set -e
           export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"
-          bash ci-capture-codemagic.sh "$CM_BUILD_DIR/probe-results" diagnosis
+          bash ci-capture-codemagic.sh "$CM_BUILD_DIR/probe-results" matrix
     artifacts:
       - probe-results/*.png
       - probe-results/*.log
       - probe-results/*-samples.txt
       - probe-results/available-devices.json
       - probe-results/xcode.txt
+      - probe-results/selected.tsv

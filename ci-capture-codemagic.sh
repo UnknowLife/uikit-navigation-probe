@@ -3,7 +3,7 @@ set -euo pipefail
 
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 profile=${2:-diagnosis}
-[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.0 diagnosis" >&2; exit 2; }
+[[ "$profile" == diagnosis || "$profile" == matrix ]] || { echo "Unknown profile: $profile" >&2; exit 2; }
 mkdir -p "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 tmp=$(mktemp -d)
@@ -19,7 +19,7 @@ sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
 printf '%s\n' "$sdk_version" | tee -a "$out/xcode.txt"
 [[ "$sdk_version" == 27.1 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
 xcrun simctl list devices available --json > "$out/available-devices.json"
-python3 - "$out/available-devices.json" > "$out/selected.tsv" <<'PY'
+python3 - "$out/available-devices.json" "$profile" > "$out/selected.tsv" <<'PY'
 import json
 import sys
 
@@ -36,13 +36,20 @@ print("CLASSIC_INVENTORY: " + json.dumps({
     for version, entries in inventory.items()
     if any(classical(d) for d in entries)
 }, sort_keys=True), file=sys.stderr)
-medium = ("iPhone Air",)
-phones = [device for device in devices if classical(device) and device["name"] in medium]
-if not phones:
-    raise SystemExit("NO_PRECONFIGURED_MEDIUM_CLASSIC_IPHONE_IOS_27_0")
-device = min(phones, key=lambda d: (medium.index(d["name"]), d["state"] != "Booted", d["udid"]))
-# Keep the capture key expected by the existing focused screenshot reporter.
-print("medium", device["name"], device["udid"], runtime, sep="\t")
+models = {"iphone-13-mini": "iPhone 13 mini", "iphone-17e": "iPhone 17e",
+          "iphone-17": "iPhone 17", "iphone-17-pro": "iPhone 17 Pro",
+          "iphone-17-pro-max": "iPhone 17 Pro Max", "iphone-18-pro": "iPhone 18 Pro",
+          "iphone-18-pro-max": "iPhone 18 Pro Max"}
+# The Air is already measured; matrix covers the remaining classic models.
+if sys.argv[2] == "diagnosis":
+    models = {"medium": "iPhone Air"}
+for key, model in models.items():
+    matches = [d for d in devices if classical(d) and d["name"] == model]
+    if matches:
+        choice = min(matches, key=lambda d: (d["state"] != "Booted", d["udid"]))
+        print(key, model, choice["udid"], runtime, sep="\t")
+    else:
+        print(key, model, "unavailable", runtime, sep="\t")
 PY
 cat "$out/selected.tsv"
 
@@ -161,8 +168,8 @@ PY
 capture() {
   local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
   local marker="UIKIT_PROBE mode=$mode window=" max_wait=20 readiness=UIKIT_CAPTURE_READY capture_hierarchy=0
-  xcrun simctl ui "$id" appearance "$theme" || return 1
-  xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
+  limited 20 xcrun simctl ui "$id" appearance "$theme" || return 1
+  limited 20 xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
   if [[ "$mode" == anchored ]]; then args+=(--trace-legacy); fi
@@ -170,10 +177,10 @@ capture() {
     readiness=UIKIT_SAMPLE_READY
     capture_hierarchy=1
     local container
-    container=$(xcrun simctl get_app_container "$id" "$bundle" data) || return 1
+    container=$(limited 20 xcrun simctl get_app_container "$id" "$bundle" data) || return 1
     rm -f "$container/Documents/hierarchy.png"
   fi
-  xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
+  limited 30 xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
   for ((ready=0; ready<max_wait; ready++)); do
     if grep -Fxq "$readiness" "$prefix.log" 2>/dev/null &&
        grep -Fq "$marker" "$prefix.log"; then break; fi
@@ -190,45 +197,74 @@ capture() {
     if [[ -s "$container/Documents/hierarchy.png" ]]; then
       cp "$container/Documents/hierarchy.png" "$prefix-hierarchy.png"
     fi
-    "$probe_python" "$src/render-evidence.py" "$prefix" "$mode" | tee "$prefix-samples.txt" || return 1
+    if [[ "$mode" != anchored ]]; then
+      "$probe_python" "$src/render-evidence.py" "$prefix" "$mode" | tee "$prefix-samples.txt" || return 1
+    fi
   fi
   grep -F "UIKIT_PROBE mode=$mode window=" "$prefix.log" | tail -n 1
 }
 
-IFS=$'\t' read -r size model id runtime < "$out/selected.tsv"
-echo "DEVICE $size $model $runtime preconfigured"
-if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
-  echo "INVALID_DEVICE_IDENTIFIER $model"
-  exit 1
-fi
-boot_log="$out/$size-boot.log"
-# The M2 cold boot may still be migrating near 150 s; keep the outer build cap.
-if ! limited 240 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
-   grep -Fq "Data Migration Failed" "$boot_log"; then
-  tail -n 40 "$boot_log"
-  echo "BOOT_FAILED $model"
-  exit 1
-fi
-tail -n 20 "$boot_log"
-echo "BOOT_PASSED $model"
-if ! test_install "$id" "$model"; then
-  echo "CONTROL_FAILED $model"
-  exit 1
-fi
-if ! limited 110 xcrun simctl install "$id" "$app"; then
-  echo "PROBE_INSTALL_FAILED $model"
-  exit 1
-fi
-echo "PROBE_INSTALL_PASSED $model"
-xcrun simctl status_bar "$id" override --time "9:41" || :
-fail=0
-for theme in light dark; do
-  for mode in reference anchored; do
-    if ! capture "$id" "$theme" "$mode" "$size"; then fail=1; fi
-  done
-  if [[ "$fail" -eq 0 ]]; then
-    "$probe_python" "$src/render-evidence.py" "$out/$size-$theme-anchored" anchored --verify \
-      | tee -a "$out/$size-$theme-verification-samples.txt" || fail=1
+
+run_case() {
+  local size=$1 model=$2 id=$3 runtime=$4 theme mode fail=0
+  local boot_log="$out/$size-boot.log"
+  echo "DEVICE $size $model $runtime"
+  if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+    echo "NO_COMPATIBLE_DEVICE $model"
+    return 3
   fi
-done
-exit "$fail"
+  if ! limited 300 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
+     grep -Fq "Data Migration Failed" "$boot_log"; then
+    tail -n 40 "$boot_log"
+    echo "BOOT_FAILED $model"
+    return 1
+  fi
+  tail -n 10 "$boot_log"
+  if [[ "$profile" == diagnosis ]] && ! test_install "$id" "$model"; then
+    echo "CONTROL_FAILED $model"
+    return 1
+  fi
+  if ! limited 90 xcrun simctl install "$id" "$app"; then
+    echo "PROBE_INSTALL_FAILED $model"
+    return 1
+  fi
+  xcrun simctl status_bar "$id" override --time "9:41" || :
+  for theme in light dark; do
+    local ready=1
+    for mode in reference anchored; do
+      if ! capture "$id" "$theme" "$mode" "$size"; then ready=0; fail=1; fi
+    done
+    if [[ "$ready" -eq 1 ]]; then
+      "$probe_python" "$src/render-evidence.py" "$out/$size-$theme-anchored" anchored --verify \
+        | tee "$out/$size-$theme-verification-samples.txt" || fail=1
+    fi
+  done
+  return "$fail"
+}
+
+failed=0
+while IFS=$'\t' read -r size model id runtime; do
+  created=0
+  if [[ "$size" == iphone-13-mini && "$id" == unavailable ]]; then
+    # Prefer actual Mini geometry. A larger phone is not a Mini substitute.
+    if candidate=$(limited 30 xcrun simctl create "UIKit Probe iPhone 13 mini" \
+        com.apple.CoreSimulator.SimDeviceType.iPhone-13-mini "$runtime" 2>"$out/$size-create.log"); then
+      id=$candidate
+      created=1
+    fi
+  fi
+  if run_case "$size" "$model" "$id" "$runtime"; then
+    echo "VISUAL_MATRIX_PASS $model $runtime" | tee -a "$out/visual-matrix.log"
+  else
+    rc=$?
+    failed=1
+    if [[ "$rc" -eq 3 ]]; then
+      echo "VISUAL_MATRIX_UNAVAILABLE $model $runtime" | tee -a "$out/visual-matrix.log"
+    else
+      echo "VISUAL_MATRIX_FAILED $model $runtime" | tee -a "$out/visual-matrix.log"
+    fi
+  fi
+  if [[ "$id" != unavailable ]]; then limited 30 xcrun simctl shutdown "$id" >/dev/null 2>&1 || :; fi
+  if [[ "$created" -eq 1 ]]; then limited 30 xcrun simctl delete "$id" >/dev/null 2>&1 || :; fi
+done < "$out/selected.tsv"
+exit "$failed"
