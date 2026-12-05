@@ -85,6 +85,9 @@ test_install() {
   if limited 30 xcrun simctl launch "$id" com.apple.Preferences; then
     stock_ok=1
     echo "STOCK_LAUNCH_PASSED $model"
+    if limited 15 xcrun simctl io "$id" screenshot "$out/stock-settings.png"; then
+      "$probe_python" -c 'from PIL import Image; import sys; print("STOCK_SCREENSHOT_RGB", Image.open(sys.argv[1]).convert("RGB").getextrema())' "$out/stock-settings.png" || :
+    fi
     limited 10 xcrun simctl terminate "$id" com.apple.Preferences || :
   else
     echo "STOCK_LAUNCH_FAILED $model"
@@ -99,24 +102,34 @@ test_install() {
     echo "CONTROL_CONTAINER_FAILED $model"
     return 1
   fi
-  if ! limited 30 xcrun simctl launch "$id" "$control_bundle"; then
+  if ! limited 30 xcrun simctl launch --stdout="$out/install-control.log" --stderr="$out/install-control.stderr.log" "$id" "$control_bundle"; then
     echo "CONTROL_LAUNCH_FAILED $model"
     return 1
   fi
   echo "CONTROL_LAUNCH_PASSED $model"
-  sleep 2
-  if ! limited 20 xcrun simctl io "$id" screenshot "$shot"; then
-    echo "CONTROL_SCREENSHOT_FAILED $model"
+  local i
+  for ((i=0; i<30; i++)); do
+    if grep -Fxq 'CONTROL_VIEW_DID_APPEAR' "$out/install-control.log" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if [[ "$i" -eq 30 ]]; then
+    echo "CONTROL_VIEW_DID_NOT_APPEAR $model"
     return 1
   fi
-  if ! "$probe_python" - "$shot" <<'PY'
+  echo "CONTROL_VIEW_DID_APPEAR $model"
+  for i in 1 2 3 4; do
+    sleep 2
+    if ! limited 15 xcrun simctl io "$id" screenshot "$shot"; then
+      echo "CONTROL_SCREENSHOT_FAILED $model attempt=$i"
+      continue
+    fi
+    if "$probe_python" - "$shot" <<'PY'
 import sys
 from PIL import Image
 
 with Image.open(sys.argv[1]) as screenshot:
     pixels = screenshot.convert("RGB")
     w, h = pixels.size
-    # All nine central points must show the control app's distinct solid color.
     samples = [pixels.getpixel((round(w*x), round(h*y)))
                for x in (0.4, 0.5, 0.6) for y in (0.4, 0.5, 0.6)]
     print(f"CONTROL_PIXELS {w}x{h}: {samples}")
@@ -124,13 +137,15 @@ with Image.open(sys.argv[1]) as screenshot:
                for r, g, b in samples):
         raise SystemExit("Control app is not visibly rendered")
 PY
-  then
-    echo "CONTROL_PIXELS_FAILED $model"
-    return 1
-  fi
-  echo "CONTROL_SCREENSHOT_PASSED $model"
-  limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
-  [[ "$stock_ok" -eq 1 ]]
+    then
+      echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i"
+      limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
+      [[ "$stock_ok" -eq 1 ]]
+      return
+    fi
+  done
+  echo "CONTROL_PIXELS_FAILED $model"
+  return 1
 }
 
 capture() {
