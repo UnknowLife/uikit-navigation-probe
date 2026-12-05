@@ -83,6 +83,48 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
 
 limited() { /usr/bin/perl -e 'alarm shift @ARGV; exec @ARGV or die $!' "$@"; }
 bundle=org.example.uikit-navigation-probe
+control_bundle=org.example.uikit-install-control
+control="$tmp/InstallControl.app"
+mkdir "$control"
+python3 - "$src/Info.plist" "$control/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    data = plistlib.load(f)
+data.update(CFBundleExecutable="InstallControl", CFBundleName="Install Control",
+            CFBundleIdentifier="org.example.uikit-install-control")
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(data, f)
+PY
+xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
+  -target "$(uname -m)-apple-ios27.0-simulator" -framework UIKit \
+  "$src/InstallControl.swift" -o "$control/InstallControl" 2>&1 | tee "$out/control-compile.log"
+/usr/bin/codesign --force --sign - "$control" 2>&1 | tee "$out/control-codesign.log"
+/usr/bin/codesign --verify --strict "$app"
+/usr/bin/codesign --verify --strict "$control"
+
+test_install() {
+  local id=$1 model=$2
+  echo "STOCK_LAUNCH_START $model"
+  if limited 30 xcrun simctl launch "$id" com.apple.Preferences; then
+    echo "STOCK_LAUNCH_PASSED $model"
+    limited 10 xcrun simctl terminate "$id" com.apple.Preferences || :
+  else
+    echo "STOCK_LAUNCH_FAILED $model"
+  fi
+  echo "CONTROL_INSTALL_START $model"
+  if ! limited 110 xcrun simctl install "$id" "$control"; then
+    echo "CONTROL_INSTALL_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_INSTALL_PASSED $model"
+  limited 15 xcrun simctl get_app_container "$id" "$control_bundle" app >/dev/null || return 1
+  if ! limited 30 xcrun simctl launch "$id" "$control_bundle"; then
+    echo "CONTROL_LAUNCH_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_LAUNCH_PASSED $model"
+  limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
+}
 
 capture() {
   local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
@@ -129,10 +171,14 @@ while IFS=$'\t' read -r size model device_type runtime; do
     tail -n 40 "$boot_log"
     echo "BOOT_FAILED $model" | tee -a "$out/capture.log"
     fail=1
-  elif ! limited 75 xcrun simctl install "$id" "$app"; then
-    echo "INSTALL_FAILED $model" | tee -a "$out/capture.log"
+  elif ! test_install "$id" "$model"; then
+    echo "CONTROL_FAILED $model" | tee -a "$out/capture.log"
+    fail=1
+  elif ! limited 110 xcrun simctl install "$id" "$app"; then
+    echo "PROBE_INSTALL_FAILED $model" | tee -a "$out/capture.log"
     fail=1
   else
+    echo "PROBE_INSTALL_PASSED $model"
     xcrun simctl status_bar "$id" override --time "9:41" || :
     for theme in "${themes[@]}"; do
       for mode in reference anchored diagnostic-paint; do

@@ -2,7 +2,7 @@ name: UIKit navigation probe
 on:
   push:
     branches:
-      - spike/ios-27-0-runtime-diagnosis
+      - spike/simulator-install-control
   workflow_dispatch:
     inputs:
       profile:
@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   capture:
-    if: ${{ github.event.repository.private == false && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/ios-27-0-runtime-diagnosis') }}
+    if: ${{ github.event.repository.private == false && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/simulator-install-control') }}
     runs-on: xcode-27
     timeout-minutes: 10
     env:
@@ -34,7 +34,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/probe-venv"
           "$RUNNER_TEMP/probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
-      - name: Capture the virtual iPhone
+      - name: Check stock app, control install and probe
         run: bash ci-capture.sh "$RUNNER_TEMP/probe-results" "$PROBE_PROFILE"
       - name: Evaluate screenshots and print limited previews
         if: ${{ always() && !cancelled() }}
