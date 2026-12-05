@@ -79,6 +79,16 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
 /usr/bin/codesign --verify --strict "$app"
 /usr/bin/codesign --verify --strict "$control"
 
+capture_display=
+capture_screen() {
+  local id=$1 path=$2 display=$3
+  if [[ -n "$display" ]]; then
+    limited 15 xcrun simctl io "$id" screenshot "--display=$display" "$path"
+  else
+    limited 15 xcrun simctl io "$id" screenshot "$path"
+  fi
+}
+
 test_install() {
   local id=$1 model=$2 stock_ok=0 shot="$out/install-control.png"
   echo "STOCK_LAUNCH_START $model"
@@ -107,7 +117,8 @@ test_install() {
     return 1
   fi
   echo "CONTROL_LAUNCH_PASSED $model"
-  local i
+  limited 15 xcrun simctl io "$id" enumerate > "$out/simulator-displays.log" 2>&1 || :
+  local i candidate
   for ((i=0; i<30; i++)); do
     if grep -Fxq 'CONTROL_VIEW_DID_APPEAR' "$out/install-control.log" 2>/dev/null; then break; fi
     sleep 1
@@ -119,7 +130,12 @@ test_install() {
   echo "CONTROL_VIEW_DID_APPEAR $model"
   for i in 1 2 3 4; do
     sleep 2
-    if ! limited 15 xcrun simctl io "$id" screenshot "$shot"; then
+    # iPhone Duo can default to its inactive inner screen. Select the outer
+    # display first, and only retain a display whose pixels prove it is active.
+    candidate=
+    if [[ "$model" == "iPhone Duo" && $((i % 2)) -eq 1 ]]; then candidate=1; fi
+    echo "CONTROL_SCREENSHOT_ATTEMPT $model display=${candidate:-default}"
+    if ! capture_screen "$id" "$shot" "$candidate"; then
       echo "CONTROL_SCREENSHOT_FAILED $model attempt=$i"
       continue
     fi
@@ -138,7 +154,8 @@ with Image.open(sys.argv[1]) as screenshot:
         raise SystemExit("Control app is not visibly rendered")
 PY
     then
-      echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i"
+      capture_display=$candidate
+      echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i display=${capture_display:-default}"
       limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
       [[ "$stock_ok" -eq 1 ]]
       return
@@ -163,7 +180,7 @@ capture() {
   done
   # The geometry marker precedes the compositor screenshot; allow a committed frame.
   sleep 1
-  xcrun simctl io "$id" screenshot "$prefix.png" || return 1
+  capture_screen "$id" "$prefix.png" "$capture_display" || return 1
   if [[ "$ready" -eq "$max_wait" ]]; then
     echo "NO_SETTLED_CAPTURE $name $theme $mode" | tee -a "$out/capture.log"
     return 1
