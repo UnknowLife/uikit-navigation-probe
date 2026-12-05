@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+profile=${2:-diagnosis}
+[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.1 diagnosis" >&2; exit 2; }
+mkdir -p "$1"
+out=$(CDPATH= cd -- "$1" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+
+# Fail closed: do not fall back to another Xcode, runtime or simulator.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+probe_python="${PROBE_PYTHON:-python3}"
+[[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_1_UNAVAILABLE"; exit 1; }
+xcodebuild -version | tee "$out/xcode.txt"
+grep -Fxq 'Xcode 27.1' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
+sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+printf '%s\n' "$sdk_version" | tee -a "$out/xcode.txt"
+[[ "$sdk_version" == 27.1 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
+xcrun simctl list devices available --json > "$out/available-devices.json"
+python3 - "$out/available-devices.json" > "$out/selected.tsv" <<'PY'
+import json
+import sys
+
+runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+with open(sys.argv[1]) as f:
+    devices = json.load(f)["devices"].get(runtime, [])
+phones = [device for device in devices
+          if device.get("isAvailable") and device["name"].startswith("iPhone")]
+if not phones:
+    raise SystemExit("NO_PRECONFIGURED_IPHONE_IOS_27_1")
+device = min(phones, key=lambda d: (d["name"] != "iPhone Duo",
+                                   d["state"] != "Booted", d["name"], d["udid"]))
+# Keep the capture key expected by the existing focused screenshot reporter.
+print("medium", device["name"], device["udid"], runtime, sep="\t")
+PY
+cat "$out/selected.tsv"
+
+app="$tmp/NavigationProbe.app"
+mkdir "$app"
+cp "$src/Info.plist" "$app/Info.plist"
+# Flush the public layout log without changing the source or its UI.
+python3 - "$src/NavigationProbe.swift" "$tmp/NavigationProbe.swift" <<'PY'
+from pathlib import Path
+import sys
+src,dst=map(Path,sys.argv[1:])
+s=src.read_text()
+needles = ('print("UIKIT_PROBE \\(info)")', 'print("UIKIT_DIAGNOSTIC \\(trace)")', 'print("UIKIT_CAPTURE_READY")')
+for needle, expected in zip(needles, (1, 1, 1)):
+    assert s.count(needle) == expected
+    s = s.replace(needle, needle+'\n            fflush(nil)')
+dst.write_text('import Darwin\n'+s)
+PY
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
+  -target "$(uname -m)-apple-ios27.0-simulator" -framework UIKit \
+  "$tmp/NavigationProbe.swift" -o "$app/NavigationProbe" 2>&1 | tee "$out/compile.log"
+/usr/bin/codesign --force --sign - "$app" 2>&1 | tee "$out/codesign.log"
+
+limited() { /usr/bin/perl -e 'alarm shift @ARGV; exec @ARGV or die $!' "$@"; }
+bundle=org.example.uikit-navigation-probe
+control_bundle=org.example.uikit-install-control
+control="$tmp/InstallControl.app"
+mkdir "$control"
+python3 - "$src/Info.plist" "$control/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    data = plistlib.load(f)
+data.update(CFBundleExecutable="InstallControl", CFBundleName="Install Control",
+            CFBundleIdentifier="org.example.uikit-install-control")
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(data, f)
+PY
+xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
+  -target "$(uname -m)-apple-ios27.0-simulator" -framework UIKit \
+  "$src/InstallControl.swift" -o "$control/InstallControl" 2>&1 | tee "$out/control-compile.log"
+/usr/bin/codesign --force --sign - "$control" 2>&1 | tee "$out/control-codesign.log"
+/usr/bin/codesign --verify --strict "$app"
+/usr/bin/codesign --verify --strict "$control"
+
+test_install() {
+  local id=$1 model=$2 stock_ok=0 shot="$out/install-control.png"
+  echo "STOCK_LAUNCH_START $model"
+  if limited 30 xcrun simctl launch "$id" com.apple.Preferences; then
+    stock_ok=1
+    echo "STOCK_LAUNCH_PASSED $model"
+    limited 10 xcrun simctl terminate "$id" com.apple.Preferences || :
+  else
+    echo "STOCK_LAUNCH_FAILED $model"
+  fi
+  echo "CONTROL_INSTALL_START $model"
+  if ! limited 110 xcrun simctl install "$id" "$control"; then
+    echo "CONTROL_INSTALL_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_INSTALL_PASSED $model"
+  if ! limited 30 xcrun simctl get_app_container "$id" "$control_bundle" app >/dev/null; then
+    echo "CONTROL_CONTAINER_FAILED $model"
+    return 1
+  fi
+  if ! limited 30 xcrun simctl launch "$id" "$control_bundle"; then
+    echo "CONTROL_LAUNCH_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_LAUNCH_PASSED $model"
+  sleep 2
+  if ! limited 20 xcrun simctl io "$id" screenshot "$shot"; then
+    echo "CONTROL_SCREENSHOT_FAILED $model"
+    return 1
+  fi
+  if ! "$probe_python" - "$shot" <<'PY'
+import sys
+from PIL import Image
+
+with Image.open(sys.argv[1]) as screenshot:
+    pixels = screenshot.convert("RGB")
+    w, h = pixels.size
+    # All nine central points must show the control app's distinct solid color.
+    samples = [pixels.getpixel((round(w*x), round(h*y)))
+               for x in (0.4, 0.5, 0.6) for y in (0.4, 0.5, 0.6)]
+    print(f"CONTROL_PIXELS {w}x{h}: {samples}")
+    if not all(r >= 135 and b >= 135 and r > g + 55 and b > g + 55
+               for r, g, b in samples):
+        raise SystemExit("Control app is not visibly rendered")
+PY
+  then
+    echo "CONTROL_PIXELS_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_SCREENSHOT_PASSED $model"
+  limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
+  [[ "$stock_ok" -eq 1 ]]
+}
+
+capture() {
+  local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
+  local marker="UIKIT_PROBE mode=$mode window=" max_wait=20
+  xcrun simctl ui "$id" appearance "$theme" || return 1
+  xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
+  local args=("--$mode")
+  if [[ "$mode" == diagnostic-paint ]]; then args=(--anchored --diagnostic-paint); fi
+  xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" || return 1
+  for ((ready=0; ready<max_wait; ready++)); do
+    if grep -Fxq 'UIKIT_CAPTURE_READY' "$prefix.log" 2>/dev/null &&
+       grep -Fq "$marker" "$prefix.log"; then break; fi
+    sleep 1
+  done
+  # The geometry marker precedes the compositor screenshot; allow a committed frame.
+  sleep 1
+  xcrun simctl io "$id" screenshot "$prefix.png" || return 1
+  if [[ "$ready" -eq "$max_wait" ]]; then
+    echo "NO_SETTLED_CAPTURE $name $theme $mode" | tee -a "$out/capture.log"
+    return 1
+  fi
+  grep -F "UIKIT_PROBE mode=$mode window=" "$prefix.log" | tail -n 1
+}
+
+IFS=$'\t' read -r size model id runtime < "$out/selected.tsv"
+echo "DEVICE $size $model $runtime preconfigured"
+if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+  echo "INVALID_DEVICE_IDENTIFIER $model"
+  exit 1
+fi
+boot_log="$out/$size-boot.log"
+if ! limited 150 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
+   grep -Fq "Data Migration Failed" "$boot_log"; then
+  tail -n 40 "$boot_log"
+  echo "BOOT_FAILED $model"
+  exit 1
+fi
+tail -n 20 "$boot_log"
+echo "BOOT_PASSED $model"
+if ! test_install "$id" "$model"; then
+  echo "CONTROL_FAILED $model"
+  exit 1
+fi
+if ! limited 110 xcrun simctl install "$id" "$app"; then
+  echo "PROBE_INSTALL_FAILED $model"
+  exit 1
+fi
+echo "PROBE_INSTALL_PASSED $model"
+xcrun simctl status_bar "$id" override --time "9:41" || :
+fail=0
+for mode in reference anchored diagnostic-paint; do
+  if ! capture "$id" light "$mode" "$size"; then fail=1; fi
+done
+exit "$fail"
