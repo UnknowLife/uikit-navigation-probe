@@ -3,7 +3,7 @@ set -euo pipefail
 
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 profile=${2:-diagnosis}
-[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.2 diagnosis" >&2; exit 2; }
+[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.0 diagnosis" >&2; exit 2; }
 mkdir -p "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 tmp=$(mktemp -d)
@@ -12,18 +12,18 @@ trap 'rm -rf -- "$tmp"' EXIT
 # Fail closed: do not fall back to another Xcode, runtime or simulator.
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 probe_python="${PROBE_PYTHON:-python3}"
-[[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_2_UNAVAILABLE"; exit 1; }
+[[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_1_UNAVAILABLE"; exit 1; }
 xcodebuild -version | tee "$out/xcode.txt"
-grep -Fxq 'Xcode 27.2' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
+grep -Fxq 'Xcode 27.1' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
 sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
 printf '%s\n' "$sdk_version" | tee -a "$out/xcode.txt"
-[[ "$sdk_version" == 27.2 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
+[[ "$sdk_version" == 27.1 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
 xcrun simctl list devices available --json > "$out/available-devices.json"
 python3 - "$out/available-devices.json" > "$out/selected.tsv" <<'PY'
 import json
 import sys
 
-runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
 with open(sys.argv[1]) as f:
     inventory = json.load(f)["devices"]
 devices = inventory.get(runtime, [])
@@ -39,7 +39,7 @@ print("CLASSIC_INVENTORY: " + json.dumps({
 medium = ("iPhone Air", "iPhone 17", "iPhone 17 Pro", "iPhone 18 Pro", "iPhone 16 Pro", "iPhone 16")
 phones = [device for device in devices if classical(device) and device["name"] in medium]
 if not phones:
-    raise SystemExit("NO_PRECONFIGURED_MEDIUM_CLASSIC_IPHONE_IOS_27_2")
+    raise SystemExit("NO_PRECONFIGURED_MEDIUM_CLASSIC_IPHONE_IOS_27_0")
 device = min(phones, key=lambda d: (medium.index(d["name"]), d["state"] != "Booted", d["udid"]))
 # Keep the capture key expected by the existing focused screenshot reporter.
 print("medium", device["name"], device["udid"], runtime, sep="\t")

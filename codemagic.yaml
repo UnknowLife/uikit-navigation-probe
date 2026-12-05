@@ -1,10 +1,10 @@
 workflows:
   uikit-probe:
-    name: UIKit navigation probe (iOS 27.2)
+    name: UIKit navigation probe (iOS 27.0 / Xcode 27.1)
     instance_type: mac_mini_m2
     max_build_duration: 10
     environment:
-      xcode: '27.2'
+      xcode: '27.1'
     scripts:
       - name: Set up the screenshot checker
         script: |
