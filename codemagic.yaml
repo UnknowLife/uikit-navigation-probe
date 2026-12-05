@@ -16,7 +16,7 @@ workflows:
           set -e
           export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"
           bash ci-capture-codemagic.sh "$CM_BUILD_DIR/probe-results" diagnosis
-          "$PROBE_PYTHON" report.py "$CM_BUILD_DIR/probe-results" diagnosis
+          "$PROBE_PYTHON" report.py "$CM_BUILD_DIR/probe-results" diagnosis --verify-capture-markers
     artifacts:
       - probe-results/*.png
       - probe-results/*.log

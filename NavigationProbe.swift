@@ -49,6 +49,18 @@ private func makeTabs() -> [UITab] {
     }
 }
 
+@MainActor
+private func captureMarker() -> UIColor? {
+    let args = ProcessInfo.processInfo.arguments
+    guard args.contains("--mark-capture") else { return nil }
+    let rgb: (CGFloat, CGFloat, CGFloat)
+    if args.contains("--diagnostic-scene") { rgb = (0.12, 0.76, 0.36) }
+    else if args.contains("--diagnostic-paint") { rgb = (0.86, 0.22, 0.12) }
+    else if args.contains("--anchored") { rgb = (0.68, 0.15, 0.82) }
+    else { rgb = (0.12, 0.56, 0.86) }
+    return UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+}
+
 private final class ProbeSceneController: UIViewController {
     let scroll = UIScrollView()
 
@@ -78,6 +90,9 @@ private final class ProbeSceneController: UIViewController {
             label.numberOfLines = 0
             label.text = "\(title ?? "") • Row \(index)"
             label.backgroundColor = index.isMultiple(of: 2) ? .systemGray5 : .systemBackground
+            if index == 2, let marker = captureMarker() {
+                label.backgroundColor = marker
+            }
             rows.addArrangedSubview(label)
         }
         scroll.addSubview(rows)

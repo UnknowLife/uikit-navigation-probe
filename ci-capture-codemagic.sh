@@ -165,7 +165,7 @@ capture() {
   xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
-  xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" || return 1
+  xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
   for ((ready=0; ready<max_wait; ready++)); do
     if grep -Fxq 'UIKIT_CAPTURE_READY' "$prefix.log" 2>/dev/null &&
        grep -Fq "$marker" "$prefix.log"; then break; fi

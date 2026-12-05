@@ -36,7 +36,22 @@ def preview(path, frame, window):
     print(f"UIKIT_PREVIEW {path.name} {base64.b64encode(data).decode('ascii')}")
 
 
-def main(directory, profile):
+def verify_mode_image(path, mode):
+    # A mode-specific colored stripe is in the app scene, not in the navigation.
+    palette = {"reference": (31, 143, 219), "anchored": (173, 38, 209),
+               "diagnostic-paint": (219, 56, 31), "diagnostic-scene": (31, 194, 92)}
+    target = palette[mode]
+    with Image.open(path) as image:
+        pixels = image.convert("RGB")
+        pixels.thumbnail((210, 460))
+        count = sum(all(abs(a - b) <= 25 for a, b in zip(pixel, target))
+                    for pixel in pixels.getdata())
+    print(f"CAPTURE_MARKER {mode} matching_pixels={count}")
+    if count < 30:
+        raise ValueError(f"{mode}: expected visible mode marker missing")
+
+
+def main(directory, profile, verify_markers=False):
     if profile not in ("diagnosis", "matrix"):
         raise ValueError(f"Invalid profile: {profile}")
     stems = ("medium-light",) if profile == "diagnosis" else tuple(
@@ -50,6 +65,8 @@ def main(directory, profile):
             log, png = (directory / f"{prefix}.{ext}" for ext in ("log", "png"))
             try:
                 frame, window, _ = frame_from_log(log, mode)
+                if verify_markers:
+                    verify_mode_image(png, mode)
                 lines = log.read_text().splitlines()
                 settled = "UIKIT_CAPTURE_READY" in lines
                 trace = next((line for line in reversed(lines) if line.startswith("UIKIT_DIAGNOSTIC ")), None)
@@ -71,6 +88,8 @@ def main(directory, profile):
     # Optional test-only control. Sample the identical tint layer off the system bar.
     scene_control = {}
     scene_log = directory / "medium-light-diagnostic-scene.log"
+    if verify_markers and not scene_log.exists():
+        missing.append("Required diagnostic-scene log is missing")
     if scene_log.exists():
         try:
             _, window, _ = frame_from_log(scene_log, "diagnostic-scene")
@@ -80,6 +99,8 @@ def main(directory, profile):
             if "UIKIT_CAPTURE_READY" not in lines or not m or "attached=true hidden=false" not in trace:
                 raise ValueError("Scene control did not reach stable visible state")
             frame = tuple(map(float, m.groups()))
+            if verify_markers:
+                verify_mode_image(directory / "medium-light-diagnostic-scene.png", "diagnostic-scene")
             scene_control = dict(trace=trace, frame=frame, **sample_luminance(
                 directory / "medium-light-diagnostic-scene.png", frame, window))
             scene_control["reference_at_same_position"] = sample_luminance(
@@ -96,4 +117,4 @@ def main(directory, profile):
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), sys.argv[2]))
+    sys.exit(main(Path(sys.argv[1]), sys.argv[2], "--verify-capture-markers" in sys.argv[3:]))
