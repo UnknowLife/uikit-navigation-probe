@@ -11,14 +11,14 @@ workflows:
           set -e
           python3 -m venv "$CM_BUILD_DIR/.probe-venv"
           "$CM_BUILD_DIR/.probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
-      - name: Verify the simulator and run the existing diagnosis
+      - name: Verify the simulator and compare rendering paths
         script: |
           set -e
           export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"
           bash ci-capture-codemagic.sh "$CM_BUILD_DIR/probe-results" diagnosis
-          "$PROBE_PYTHON" report.py "$CM_BUILD_DIR/probe-results" diagnosis --verify-capture-markers
     artifacts:
       - probe-results/*.png
       - probe-results/*.log
+      - probe-results/*-samples.txt
       - probe-results/available-devices.json
       - probe-results/xcode.txt

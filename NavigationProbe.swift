@@ -1,3 +1,4 @@
+import Darwin
 import UIKit
 
 private let labels = ["One", "Two", "Three", "Four"]
@@ -24,7 +25,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         let arguments = ProcessInfo.processInfo.arguments
         let controller = ReferenceController()
+        let wasLoaded = controller.isViewLoaded
         controller.recolorProminent = arguments.contains("--anchored")
+        print("UIKIT_SETUP loadedAfterInit=\(wasLoaded) recolorRequested=\(controller.recolorProminent)")
+        fflush(nil)
         window.rootViewController = controller
         self.window = window
         window.makeKeyAndVisible()
@@ -54,7 +58,8 @@ private func captureMarker() -> UIColor? {
     let args = ProcessInfo.processInfo.arguments
     guard args.contains("--mark-capture") else { return nil }
     let rgb: (CGFloat, CGFloat, CGFloat)
-    if args.contains("--diagnostic-scene") { rgb = (0.12, 0.76, 0.36) }
+    if args.contains("--render-compare") { rgb = (0.12, 0.76, 0.36) }
+    else if args.contains("--diagnostic-scene") { rgb = (0.12, 0.76, 0.36) }
     else if args.contains("--diagnostic-paint") { rgb = (0.86, 0.22, 0.12) }
     else if args.contains("--anchored") { rgb = (0.68, 0.15, 0.82) }
     else { rgb = (0.12, 0.56, 0.86) }
@@ -63,6 +68,8 @@ private func captureMarker() -> UIColor? {
 
 private final class ProbeSceneController: UIViewController {
     let scroll = UIScrollView()
+    private(set) var markerLabel: UILabel?
+    private(set) var sampleLabel: UILabel?
 
     init(title: String) {
         super.init(nibName: nil, bundle: nil)
@@ -92,6 +99,10 @@ private final class ProbeSceneController: UIViewController {
             label.backgroundColor = index.isMultiple(of: 2) ? .systemGray5 : .systemBackground
             if index == 2, let marker = captureMarker() {
                 label.backgroundColor = marker
+                markerLabel = label
+            }
+            if index == 4 {
+                sampleLabel = label
             }
             rows.addArrangedSubview(label)
         }
@@ -112,6 +123,8 @@ private final class ProbeSceneController: UIViewController {
 
 private final class ReferenceController: UITabBarController, UITabBarControllerDelegate {
     var recolorProminent = false
+    private let compareRendering = ProcessInfo.processInfo.arguments.contains("--render-compare")
+    private let traceLegacy = ProcessInfo.processInfo.arguments.contains("--trace-legacy")
     private var lastMetrics: String?
     private var createTab: UITab?
     private let tintView = UIView()
@@ -137,6 +150,8 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
         tabBarMinimizeBehavior = .never
         delegate = self
         selectedTab = scenes[1]
+        print("UIKIT_SETUP viewDidLoad recolor=\(recolorProminent) compare=\(compareRendering)")
+        fflush(nil)
         if recolorProminent {
             // Paint only. The real system tab still handles focus, touch and selection.
             tintView.isUserInteractionEnabled = false
@@ -162,7 +177,11 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
             guard let self, self.viewIfLoaded?.window != nil else { return }
             self.view.layoutIfNeeded()
             self.recordGeometryAndAppearance()
-            print("UIKIT_CAPTURE_READY")
+            if self.compareRendering || self.traceLegacy {
+                self.captureRenderingEvidence()
+            } else {
+                print("UIKIT_CAPTURE_READY")
+            }
         }
     }
 
@@ -254,7 +273,7 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
                 lastTrace = trace
             }
         }
-        let mode = recolorProminent ? (paintInScene ? "diagnostic-scene" : (paintOnly ? "diagnostic-paint" : "anchored")) : "reference"
+        let mode = compareRendering ? "render-compare" : recolorProminent ? (paintInScene ? "diagnostic-scene" : (paintOnly ? "diagnostic-paint" : "anchored")) : "reference"
         let anchorInWindow = source.map { view.convert($0, to: window) }
         let info = "mode=\(mode) window=\(window.bounds) scene=\(scene.convert(scene.bounds, to: window)) sceneSafe=\(scene.safeAreaInsets) bar=\(tabBar.convert(tabBar.bounds, to: window)) source=\(String(describing: anchorInWindow)) painted=\(painted) hitPreserved=\(hitPreserved)"
         if lastMetrics != info {
@@ -263,5 +282,92 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
         }
     }
 
-}
 
+    // Diagnostics only: paired samples in the exact same simulator frame.
+    private func captureRenderingEvidence() {
+        guard let window = view.window, let scene = selectedViewController as? ProbeSceneController,
+              let marker = scene.markerLabel else { return }
+        let rootBounds = window.bounds
+        var samples: [(String, UIView)] = [("marker", marker)]
+        if compareRendering, let label = scene.sampleLabel, let anchor = createTab?.frame(in: window),
+           !anchor.isEmpty, rootBounds.contains(anchor) {
+            func sampleCircle() -> UIView {
+                let circle = UIView(frame: CGRect(origin: .zero, size: anchor.size))
+                circle.backgroundColor = .black
+                circle.isUserInteractionEnabled = false
+                circle.accessibilityElementsHidden = true
+                circle.clipsToBounds = true
+                circle.layer.cornerRadius = anchor.width / 2
+                let glyph = UIImageView(image: UIImage(systemName: "plus", withConfiguration:
+                    UIImage.SymbolConfiguration(pointSize: 23, weight: .medium))?.withRenderingMode(.alwaysTemplate))
+                glyph.tintColor = .white
+                glyph.contentMode = .center
+                glyph.frame = circle.bounds
+                circle.addSubview(glyph)
+                return circle
+            }
+            func place(_ id: String, on parent: UIView, at windowRect: CGRect) {
+                let circle = sampleCircle()
+                circle.frame = window.convert(windowRect, to: parent)
+                parent.addSubview(circle)
+                samples.append((id, circle))
+            }
+            label.backgroundColor = .black
+            label.textColor = .white
+            samples.append(("A", label))
+            var sceneRect = CGRect(origin: .zero, size: anchor.size)
+            sceneRect.origin.x = rootBounds.midX - anchor.width / 2
+            sceneRect.origin.y = rootBounds.height * 0.33
+            place("B", on: scene.scroll, at: sceneRect)
+            sceneRect.origin.y = rootBounds.height * 0.57
+            place("C", on: view, at: sceneRect)
+            place("D", on: view, at: anchor)
+        } else if traceLegacy {
+            samples.append(("legacy", tintView))
+            samples.append(("legacy-glyph", tintGlyph))
+        }
+        let targets = samples
+        func trace(_ phase: String) {
+            print("UIKIT_SAMPLE_WINDOW \(phase) \(window.bounds) scale=\(window.traitCollection.displayScale)")
+            for (id, sample) in targets {
+                let rect = sample.convert(sample.bounds, to: window)
+                print("UIKIT_SAMPLE \(phase) \(id) \(rect)")
+                var ancestor: UIView? = sample
+                while let item = ancestor {
+                    let layer = item.layer
+                    let shown = layer.presentation()
+                    let childIndex = item.superview?.subviews.firstIndex(where: { $0 === item }) ?? -1
+                    let layerIndex = layer.superlayer?.sublayers?.firstIndex(where: { $0 === layer }) ?? -1
+                    let bg = layer.backgroundColor.map { String(describing: $0.components) } ?? "nil"
+                    let pbg = shown?.backgroundColor.map { String(describing: $0.components) } ?? "nil"
+                    print("UIKIT_LAYER \(phase) \(id) \(type(of: item)) inWindow=\(item.window === window) viewIndex=\(childIndex) layerIndex=\(layerIndex) frame=\(item.frame) bounds=\(item.bounds) transform=\(item.transform) layerTransform=\(layer.transform) alpha=\(item.alpha) hidden=\(item.isHidden) clipping=\(item.clipsToBounds)/\(layer.masksToBounds) z=\(layer.zPosition) modelOpacity=\(layer.opacity) modelBackground=\(bg) animations=\(layer.animationKeys() ?? []) presentationFrame=\(String(describing: shown?.frame)) presentationOpacity=\(String(describing: shown?.opacity)) presentationHidden=\(String(describing: shown?.isHidden)) presentationBackground=\(pbg)")
+                    ancestor = item.superview
+                }
+            }
+            fflush(nil)
+        }
+        trace("installed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            trace("settled")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = window.traitCollection.displayScale
+            format.opaque = true
+            var complete = false
+            let snapshot = UIGraphicsImageRenderer(size: rootBounds.size, format: format).image { _ in
+                complete = window.drawHierarchy(in: rootBounds, afterScreenUpdates: true)
+            }
+            if complete, let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                do {
+                    try snapshot.pngData()?.write(to: documents.appendingPathComponent("hierarchy.png"), options: .atomic)
+                } catch {
+                    print("UIKIT_HIERARCHY_ERROR \(error)")
+                }
+            }
+            print("UIKIT_HIERARCHY_COMPLETE \(complete)")
+            print("UIKIT_SAMPLE_READY")
+            fflush(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { trace("screenshot-window") }
+        }
+    }
+
+}

@@ -36,7 +36,7 @@ print("CLASSIC_INVENTORY: " + json.dumps({
     for version, entries in inventory.items()
     if any(classical(d) for d in entries)
 }, sort_keys=True), file=sys.stderr)
-medium = ("iPhone Air", "iPhone 17", "iPhone 17 Pro", "iPhone 18 Pro", "iPhone 16 Pro", "iPhone 16")
+medium = ("iPhone Air",)
 phones = [device for device in devices if classical(device) and device["name"] in medium]
 if not phones:
     raise SystemExit("NO_PRECONFIGURED_MEDIUM_CLASSIC_IPHONE_IOS_27_0")
@@ -160,14 +160,22 @@ PY
 
 capture() {
   local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
-  local marker="UIKIT_PROBE mode=$mode window=" max_wait=20
+  local marker="UIKIT_PROBE mode=$mode window=" max_wait=20 readiness=UIKIT_CAPTURE_READY capture_hierarchy=0
   xcrun simctl ui "$id" appearance "$theme" || return 1
   xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
+  if [[ "$mode" == diagnostic-paint ]]; then args+=(--trace-legacy); fi
+  if [[ "$mode" == diagnostic-paint || "$mode" == render-compare ]]; then
+    readiness=UIKIT_SAMPLE_READY
+    capture_hierarchy=1
+    local container
+    container=$(xcrun simctl get_app_container "$id" "$bundle" data) || return 1
+    rm -f "$container/Documents/hierarchy.png"
+  fi
   xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
   for ((ready=0; ready<max_wait; ready++)); do
-    if grep -Fxq 'UIKIT_CAPTURE_READY' "$prefix.log" 2>/dev/null &&
+    if grep -Fxq "$readiness" "$prefix.log" 2>/dev/null &&
        grep -Fq "$marker" "$prefix.log"; then break; fi
     sleep 1
   done
@@ -177,6 +185,12 @@ capture() {
   if [[ "$ready" -eq "$max_wait" ]]; then
     echo "NO_SETTLED_CAPTURE $name $theme $mode" | tee -a "$out/capture.log"
     return 1
+  fi
+  if [[ "$capture_hierarchy" -eq 1 ]]; then
+    if [[ -s "$container/Documents/hierarchy.png" ]]; then
+      cp "$container/Documents/hierarchy.png" "$prefix-hierarchy.png"
+    fi
+    "$probe_python" "$src/render-evidence.py" "$prefix" "$mode" | tee "$prefix-samples.txt" || return 1
   fi
   grep -F "UIKIT_PROBE mode=$mode window=" "$prefix.log" | tail -n 1
 }
@@ -208,7 +222,7 @@ fi
 echo "PROBE_INSTALL_PASSED $model"
 xcrun simctl status_bar "$id" override --time "9:41" || :
 fail=0
-for mode in reference anchored diagnostic-paint diagnostic-scene; do
+for mode in diagnostic-paint render-compare; do
   if ! capture "$id" light "$mode" "$size"; then fail=1; fi
 done
 exit "$fail"
