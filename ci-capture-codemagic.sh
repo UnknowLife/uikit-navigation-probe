@@ -168,7 +168,7 @@ PY
 capture() {
   local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
   local marker="UIKIT_PROBE mode=$mode window=" max_wait=20 readiness=UIKIT_CAPTURE_READY capture_hierarchy=0
-  limited 20 xcrun simctl ui "$id" appearance "$theme" || return 1
+  limited 45 xcrun simctl ui "$id" appearance "$theme" || return 1
   limited 20 xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
@@ -180,7 +180,7 @@ capture() {
     container=$(limited 20 xcrun simctl get_app_container "$id" "$bundle" data) || return 1
     rm -f "$container/Documents/hierarchy.png"
   fi
-  limited 30 xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
+  limited 55 xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" --mark-capture || return 1
   for ((ready=0; ready<max_wait; ready++)); do
     if grep -Fxq "$readiness" "$prefix.log" 2>/dev/null &&
        grep -Fq "$marker" "$prefix.log"; then break; fi

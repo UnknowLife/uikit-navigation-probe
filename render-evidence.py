@@ -27,20 +27,27 @@ expected = {"render-compare": (31, 194, 92),
 
 def inspect(path):
     frame = Image.open(path).convert("RGB")
-    if frame.size != (round(ww * scale), round(wh * scale)):
-        raise ValueError(f"{path}: scale or orientation mismatch: {frame.size}")
+    # simctl records native panel pixels, not necessarily UIKit's backing scale.
+    # A 13 mini, for example, renders at 3x but captures at 1080 x 2340.
+    sx, sy = frame.width / ww, frame.height / wh
+    if (min(sx, sy) < 1 or frame.width > round(ww * scale) + 2
+            or frame.height > round(wh * scale) + 2
+            or abs(frame.height - wh * sx) > 2):
+        raise ValueError(f"{path}: incompatible display dimensions: {frame.size} for {ww}x{wh} pt")
     def crop(key, fractions):
         x, y, w, h = regions[key]
         if w <= 0 or h <= 0 or x < wx or y < wy or x+w > wx+ww or y+h > wy+wh:
             raise ValueError(f"{key}: rectangle not inside the screen")
         u, v, r, s = fractions
-        return frame.crop(tuple(round(a * scale) for a in
-            (x-wx+u*w, y-wy+v*h, x-wx+r*w, y-wy+s*h)))
+        return frame.crop((
+            round((x - wx + u*w) * sx), round((y - wy + v*h) * sy),
+            round((x - wx + r*w) * sx), round((y - wy + s*h) * sy),
+        ))
     marker = list(crop("marker", (.7, .2, .95, .8)).get_flattened_data())
     result = tuple(round(median(rgb[i] for rgb in marker)) for i in range(3))
     if max(abs(x-y) for x,y in zip(result, expected)) > 25:
         raise ValueError(f"{path}: wrong marker pixels {result} expected {expected}")
-    print(f"{Path(path).name} {frame.size}, calibrated marker RGB {result}")
+    print(f"{Path(path).name} {frame.size}, pixel/point {sx:.3f}x{sy:.3f}, calibrated marker RGB {result}")
     values = {}
     for key in targets:
         # Sample four interior strips away from the contrasting symbol.
