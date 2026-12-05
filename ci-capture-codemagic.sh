@@ -195,7 +195,8 @@ if [[ ! "$id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; the
   exit 1
 fi
 boot_log="$out/$size-boot.log"
-if ! limited 150 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
+# The M2 cold boot may still be migrating near 150 s; keep the outer build cap.
+if ! limited 240 xcrun simctl bootstatus "$id" -b > "$boot_log" 2>&1 ||
    grep -Fq "Data Migration Failed" "$boot_log"; then
   tail -n 40 "$boot_log"
   echo "BOOT_FAILED $model"
