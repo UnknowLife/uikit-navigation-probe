@@ -52,6 +52,7 @@ def sample_luminance(path, frame, window):
     return {
         "ring_median": round(statistics.median(ring)),
         "central_white_fraction": round(sum(x >= 195 for x in middle) / len(middle), 3),
+        "central_black_fraction": round(sum(x <= 60 for x in middle) / len(middle), 3),
     }
 
 
@@ -70,11 +71,16 @@ def check_pairs(directory):
             failures.append("sourceGeometry")
         if "hitPreserved=true" not in trace:
             failures.append("nativeHit")
-        maximum = 36 if stem.endswith("-dark") else 85
-        if after["ring_median"] > maximum or before["ring_median"] - after["ring_median"] < 6:
-            failures.append("blackActuallyRendered")
-        if after["central_white_fraction"] < 0.015:
-            failures.append("whiteSymbolPixels")
+        if stem.endswith("-dark"):
+            if after["ring_median"] < 219:
+                failures.append("whiteActuallyRendered")
+            if after["central_black_fraction"] < 0.015:
+                failures.append("blackSymbolPixels")
+        else:
+            if after["ring_median"] > 85 or before["ring_median"] - after["ring_median"] < 6:
+                failures.append("blackActuallyRendered")
+            if after["central_white_fraction"] < 0.015:
+                failures.append("whiteSymbolPixels")
         results[stem] = {"reference": before, "anchored": after, "failures": failures}
     if not results:
         raise ValueError("No matching screenshot pairs")

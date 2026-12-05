@@ -162,13 +162,13 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
             // Paint only. The real system tab still handles focus, touch and selection.
             tintView.isUserInteractionEnabled = false
             tintView.accessibilityElementsHidden = true
-            tintView.backgroundColor = .black
+            tintView.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
             tintView.isOpaque = false
             tintView.clipsToBounds = true
             tintView.isHidden = true
             tintGlyph.image = UIImage(systemName: "plus", withConfiguration:
                 UIImage.SymbolConfiguration(pointSize: 23, weight: .medium))?.withRenderingMode(.alwaysTemplate)
-            tintGlyph.tintColor = .white
+            tintGlyph.tintColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
             tintGlyph.contentMode = .center
             tintGlyph.isUserInteractionEnabled = false
             tintView.addSubview(tintGlyph)

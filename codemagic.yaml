@@ -23,3 +23,27 @@ workflows:
       - probe-results/available-devices.json
       - probe-results/xcode.txt
       - probe-results/selected.tsv
+  uikit-theme-air:
+    name: UIKit contrast check on iPhone Air (iOS 27.0)
+    instance_type: mac_mini_m2
+    max_build_duration: 13
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Set up the screenshot checker
+        script: |
+          set -e
+          python3 -m venv "$CM_BUILD_DIR/.probe-venv"
+          "$CM_BUILD_DIR/.probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
+      - name: Check light and dark Plus on iPhone Air
+        script: |
+          set -e
+          export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"
+          bash ci-capture-codemagic.sh "$CM_BUILD_DIR/probe-results" diagnosis
+    artifacts:
+      - probe-results/*.png
+      - probe-results/*.log
+      - probe-results/*-samples.txt
+      - probe-results/available-devices.json
+      - probe-results/xcode.txt
+      - probe-results/selected.tsv

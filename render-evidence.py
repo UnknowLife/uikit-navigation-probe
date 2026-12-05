@@ -8,6 +8,7 @@ from PIL import Image
 
 prefix, mode = sys.argv[1:3]
 verify = "--verify" in sys.argv[3:]
+dark = prefix.endswith("-dark-anchored")
 log = Path(prefix + ".log").read_text()
 num = r"([-+]?\d+(?:\.\d+)?)"
 rect_regex = rf"\({num}, {num}, {num}, {num}\)"
@@ -42,15 +43,18 @@ def inspect(path):
     print(f"{Path(path).name} {frame.size}, calibrated marker RGB {result}")
     values = {}
     for key in targets:
-        # Sample four interior strips away from the white symbol.
+        # Sample four interior strips away from the contrasting symbol.
         strips = ([(.65, .25, .92, .75)] if key == "A" else
             [(.19,.42,.29,.58), (.71,.42,.81,.58), (.42,.19,.58,.29), (.42,.71,.58,.81)])
         ring = [rgb for strip in strips for rgb in crop(key, strip).get_flattened_data()]
-        black = sum(max(rgb) <= 23 for rgb in ring) / len(ring)
-        light = list(crop(key, (.32, .32, .68, .68)).get_flattened_data())
-        white = sum(min(rgb) >= 235 for rgb in light) / len(light)
-        print(f"  {key} {regions[key]}: black={black:.3%}; central white={white:.3%}")
-        values[key] = (black, white)
+        center = list(crop(key, (.32, .32, .68, .68)).get_flattened_data())
+        fill = (lambda rgb: min(rgb) >= 235) if dark else (lambda rgb: max(rgb) <= 23)
+        glyph = (lambda rgb: max(rgb) <= 23) if dark else (lambda rgb: min(rgb) >= 235)
+        fill_share = sum(map(fill, ring)) / len(ring)
+        glyph_share = sum(map(glyph, center)) / len(center)
+        colors = "white fill, black glyph" if dark else "black fill, white glyph"
+        print(f"  {key} {regions[key]} ({colors}): fill={fill_share:.3%}; glyph={glyph_share:.3%}")
+        values[key] = (fill_share, glyph_share)
     return values
 
 values = inspect(prefix + ".png")
@@ -79,9 +83,9 @@ if verify:
         raise SystemExit("Scene, safe area or tab bar frame changed")
     if "painted=true hitPreserved=true" not in result:
         raise SystemExit("Normal lifecycle and synthetic native hit guard did not pass")
-    black, white = values["legacy"]
-    if black < 0.99 or not 0.02 <= white <= 0.5:
-        raise SystemExit("Black fill or contrasting white symbol did not render")
+    fill_share, glyph_share = values["legacy"]
+    if fill_share < 0.99 or not 0.02 <= glyph_share <= 0.5:
+        raise SystemExit("Expected theme fill or contrasting symbol did not render")
     color = (31, 143, 219)
     with Image.open(reference_prefix + ".png") as image:
         pixels = image.convert("RGB")
@@ -90,4 +94,4 @@ if verify:
                       for p in pixels.get_flattened_data())
         if matched < 30:
             raise SystemExit("Wrong reference screenshot")
-    print("VERIFIED: same native geometry, black pixels, white glyph, and synthetic hit guard")
+    print("VERIFIED: same native geometry, correct theme contrast, and synthetic hit guard")
