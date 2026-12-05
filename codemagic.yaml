@@ -47,3 +47,17 @@ workflows:
       - probe-results/available-devices.json
       - probe-results/xcode.txt
       - probe-results/selected.tsv
+  uikit-navigation-interactions:
+    name: UIKit real tap and landscape checks
+    instance_type: mac_mini_m2
+    max_build_duration: 18
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Run UIKit interaction tests on iPhone Air
+        script: bash ci-ui-interactions.sh "$CM_BUILD_DIR/probe-interactions"
+    artifacts:
+      - probe-interactions/*.log
+      - probe-interactions/*.json
+      - probe-interactions/*.xcresult
+      - probe-interactions/screenshots/**/*

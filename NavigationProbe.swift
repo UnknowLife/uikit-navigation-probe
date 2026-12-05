@@ -37,6 +37,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 private func showPlus(from controller: UIViewController, onClose: (() -> Void)? = nil) {
     print("UIKIT_PROBE action=plus")
     let sheet = UIAlertController(title: "Add", message: nil, preferredStyle: .alert)
+    if ProcessInfo.processInfo.arguments.contains("--interaction-check") {
+        sheet.addTextField { field in
+            field.placeholder = "Probe text"
+            field.autocorrectionType = .no
+        }
+    }
     sheet.addAction(UIAlertAction(title: "Close", style: .cancel) { _ in onClose?() })
     controller.present(sheet, animated: true)
 }
