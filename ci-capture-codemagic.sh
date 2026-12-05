@@ -99,7 +99,8 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
 test_install() {
   local id=$1 model=$2 stock_ok=0 shot="$out/install-control.png"
   echo "STOCK_LAUNCH_START $model"
-  if limited 30 xcrun simctl launch "$id" com.apple.Preferences; then
+  # The first post-migration launch can take longer than the old 30-second limit.
+  if limited 75 xcrun simctl launch "$id" com.apple.Preferences; then
     stock_ok=1
     echo "STOCK_LAUNCH_PASSED $model"
     if limited 15 xcrun simctl io "$id" screenshot "$out/stock-settings.png"; then
@@ -157,16 +158,42 @@ PY
     then
       echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i"
       limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
-      [[ "$stock_ok" -eq 1 ]]
-      return
+      if [[ "$stock_ok" -eq 0 ]]; then
+        echo "STOCK_LAUNCH_RETRY_AFTER_VISIBLE_CONTROL $model"
+        if ! limited 60 xcrun simctl launch "$id" com.apple.Preferences; then
+          echo "STOCK_LAUNCH_RETRY_FAILED $model"
+          return 1
+        fi
+        limited 10 xcrun simctl terminate "$id" com.apple.Preferences || :
+      fi
+      return 0
     fi
   done
   echo "CONTROL_PIXELS_FAILED $model"
   return 1
 }
 
+capture_marker_visible() {
+  "$probe_python" - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+
+target = {
+    "reference": (31, 143, 219), "anchored": (173, 38, 209),
+    "diagnostic-paint": (219, 56, 31), "diagnostic-scene": (31, 194, 92),
+    "render-compare": (31, 194, 92),
+}[sys.argv[2]]
+with Image.open(sys.argv[1]) as image:
+    pixels = image.convert("RGB")
+    pixels.thumbnail((210, 460))
+    matches = sum(all(abs(a-b) <= 23 for a, b in zip(pixel, target))
+                  for pixel in pixels.get_flattened_data())
+    sys.exit(0 if matches >= 30 else 1)
+PY
+}
+
 capture() {
-  local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready
+  local id=$1 theme=$2 mode=$3 name=$4 prefix="$out/$4-$2-$3" ready attempt image_ready=0
   local marker="UIKIT_PROBE mode=$mode window=" max_wait=20 readiness=UIKIT_CAPTURE_READY capture_hierarchy=0
   limited 45 xcrun simctl ui "$id" appearance "$theme" || return 1
   limited 20 xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
@@ -186,13 +213,22 @@ capture() {
        grep -Fq "$marker" "$prefix.log"; then break; fi
     sleep 1
   done
-  # The geometry marker precedes the compositor screenshot; allow a committed frame.
-  sleep 1
-  limited 20 xcrun simctl io "$id" screenshot "$prefix.png" || return 1
   if [[ "$ready" -eq "$max_wait" ]]; then
     echo "NO_SETTLED_CAPTURE $name $theme $mode" | tee -a "$out/capture.log"
     return 1
   fi
+  # The app can log readiness before the simulator's display contains its frame.
+  # Retry only the screenshot, not the app launch, and never accept a blank/reference mismatch.
+  for attempt in 1 2 3 4; do
+    sleep 2
+    if limited 20 xcrun simctl io "$id" screenshot "$prefix.png" &&
+       capture_marker_visible "$prefix.png" "$mode"; then
+      image_ready=1
+      break
+    fi
+    echo "CAPTURE_MARKER_NOT_VISIBLE $name $theme $mode attempt=$attempt" | tee -a "$out/capture.log"
+  done
+  if [[ "$image_ready" -eq 0 ]]; then return 1; fi
   if [[ "$capture_hierarchy" -eq 1 ]]; then
     if [[ -s "$container/Documents/hierarchy.png" ]]; then
       cp "$container/Documents/hierarchy.png" "$prefix-hierarchy.png"
