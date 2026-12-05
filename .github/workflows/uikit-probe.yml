@@ -2,16 +2,7 @@ name: UIKit navigation probe
 on:
   push:
     branches:
-      - spike/simulator-install-control
-  workflow_dispatch:
-    inputs:
-      profile:
-        type: choice
-        description: Focused diagnosis or portrait screenshot matrix
-        default: diagnosis
-        options:
-          - diagnosis
-          - matrix
+      - spike/xcode-27-1-preinstalled-simulator
 permissions:
   contents: read
 concurrency:
@@ -19,13 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   capture:
-    if: ${{ github.event.repository.private == false && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/simulator-install-control') }}
+    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/spike/xcode-27-1-preinstalled-simulator' }}
     runs-on: xcode-27
     timeout-minutes: 10
     env:
-      PROBE_PROFILE: ${{ inputs.profile || 'diagnosis' }}
       UIKIT_LOG_PREVIEWS: '1'
-      PROBE_IOS_MINOR: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -35,9 +24,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/probe-venv"
           "$RUNNER_TEMP/probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
       - name: Check stock app, control install and probe
-        run: bash ci-capture.sh "$RUNNER_TEMP/probe-results" "$PROBE_PROFILE"
+        run: bash ci-capture.sh "$RUNNER_TEMP/probe-results" diagnosis
       - name: Evaluate screenshots and print limited previews
         if: ${{ always() && !cancelled() }}
         run: |
           test -d "$RUNNER_TEMP/probe-results"
-          "$RUNNER_TEMP/probe-venv/bin/python" report.py "$RUNNER_TEMP/probe-results" "$PROBE_PROFILE"
+          "$RUNNER_TEMP/probe-venv/bin/python" report.py "$RUNNER_TEMP/probe-results" diagnosis
