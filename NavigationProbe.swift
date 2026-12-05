@@ -1,0 +1,241 @@
+import UIKit
+
+private let labels = ["One", "Two", "Three", "Four"]
+private let symbols = ["circle", "square", "triangle", "diamond"]
+private let probeActionID = "uikit-probe-plus"
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = SceneDelegate.self
+        return config
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        let arguments = ProcessInfo.processInfo.arguments
+        let controller = ReferenceController()
+        controller.recolorProminent = arguments.contains("--anchored")
+        window.rootViewController = controller
+        self.window = window
+        window.makeKeyAndVisible()
+    }
+}
+
+@MainActor
+private func showPlus(from controller: UIViewController, onClose: (() -> Void)? = nil) {
+    print("UIKIT_PROBE action=plus")
+    let sheet = UIAlertController(title: "Add", message: nil, preferredStyle: .alert)
+    sheet.addAction(UIAlertAction(title: "Close", style: .cancel) { _ in onClose?() })
+    controller.present(sheet, animated: true)
+}
+
+@MainActor
+private func makeTabs() -> [UITab] {
+    zip(labels, symbols).enumerated().map { index, item in
+        let (title, symbol) = item
+        return UITab(title: title, image: UIImage(systemName: symbol), identifier: "tab-\(index)") { _ in
+            ProbeSceneController(title: title)
+        }
+    }
+}
+
+private final class ProbeSceneController: UIViewController {
+    let scroll = UIScrollView()
+
+    init(title: String) {
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.accessibilityIdentifier = "uikit-probe-scene"
+        view.addSubview(scroll)
+        setContentScrollView(scroll, for: .bottom)
+
+        let rows = UIStackView()
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        rows.axis = .vertical
+        rows.spacing = UIStackView.spacingUseSystem
+        for index in 1...35 {
+            let label = UILabel()
+            label.font = .preferredFont(forTextStyle: .body)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.text = "\(title ?? "") • Row \(index)"
+            label.backgroundColor = index.isMultiple(of: 2) ? .systemGray5 : .systemBackground
+            rows.addArrangedSubview(label)
+        }
+        scroll.addSubview(rows)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            rows.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
+    }
+}
+
+private final class ReferenceController: UITabBarController, UITabBarControllerDelegate {
+    var recolorProminent = false
+    private var lastMetrics: String?
+    private var createTab: UITab?
+    private let tintView = UIView()
+    private let tintGlyph = UIImageView()
+    private var canShowTint = false
+    private var lastTrace: String?
+    // Isolated diagnostic only. This mode cannot pass acceptance.
+    private let paintOnly = ProcessInfo.processInfo.arguments.contains("--diagnostic-paint")
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let scenes = makeTabs()
+        let create = UITab(title: "", image: UIImage(systemName: "plus"), identifier: probeActionID) { _ in
+            UIViewController()
+        }
+        create.accessibilityLabel = "Add"
+        createTab = create
+        tabs = scenes + [create]
+        prominentTabIdentifier = probeActionID
+        tabBarMinimizeBehavior = .never
+        delegate = self
+        selectedTab = scenes[1]
+        if recolorProminent {
+            // Paint only. The real system tab still handles focus, touch and selection.
+            tintView.isUserInteractionEnabled = false
+            tintView.accessibilityElementsHidden = true
+            tintView.backgroundColor = .black
+            tintView.isOpaque = false
+            tintView.clipsToBounds = true
+            tintView.isHidden = true
+            tintGlyph.image = UIImage(systemName: "plus", withConfiguration:
+                UIImage.SymbolConfiguration(pointSize: 23, weight: .medium))?.withRenderingMode(.alwaysTemplate)
+            tintGlyph.tintColor = .white
+            tintGlyph.contentMode = .center
+            tintGlyph.isUserInteractionEnabled = false
+            tintView.addSubview(tintGlyph)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        canShowTint = true
+        recordGeometryAndAppearance()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.viewIfLoaded?.window != nil else { return }
+            self.view.layoutIfNeeded()
+            self.recordGeometryAndAppearance()
+            print("UIKIT_CAPTURE_READY")
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        canShowTint = false
+        tintView.removeFromSuperview()
+        super.viewWillDisappear(animated)
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        guard tab.identifier == probeActionID else {
+            print("UIKIT_PROBE mode=reference action=select tab=\(tab.identifier)")
+            return true
+        }
+        if recolorProminent {
+            canShowTint = false
+            tintView.removeFromSuperview()
+        }
+        showPlus(from: self) { [weak self] in
+            self?.canShowTint = true
+            self?.recordGeometryAndAppearance()
+        }
+        return false
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        recordGeometryAndAppearance()
+    }
+
+    private func recordGeometryAndAppearance() {
+        guard let scene = selectedViewController?.viewIfLoaded, let window = view.window else { return }
+        // UITab exposes its public popover source geometry, including the native prominent item.
+        let source = createTab?.frame(in: view)
+        var painted = false
+        var hitPreserved = false
+        if recolorProminent {
+            let validAnchor = source.map {
+                !$0.isEmpty && !$0.isNull && !$0.isInfinite &&
+                    view.bounds.contains($0) && abs($0.width - $0.height) <= 1
+            } ?? false
+            let modalPresented = presentedViewController != nil
+            let lifecycleReady = canShowTint && !tabBar.isHidden && !isBeingDismissed && !modalPresented
+            var frameInWindow = CGRect.null
+            var hitBefore = false
+            var hitAfter = false
+            var sameHit = false
+            var attached = false
+            if (lifecycleReady || paintOnly), validAnchor, let source {
+                let frame = view.convert(source, to: window)
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                let originalHit = window.hitTest(center, with: nil)
+                frameInWindow = frame
+                hitBefore = originalHit != nil
+                tintView.frame = frame
+                tintView.layer.cornerRadius = frame.width / 2
+                tintGlyph.frame = tintView.bounds
+                if tintView.superview !== window {
+                    window.addSubview(tintView)
+                }
+                if window.subviews.last !== tintView {
+                    window.bringSubviewToFront(tintView)
+                }
+                tintView.isHidden = false
+                let finalHit = window.hitTest(center, with: nil)
+                hitAfter = finalHit != nil
+                sameHit = originalHit === finalHit
+                hitPreserved = hitBefore && sameHit
+                attached = tintView.window === window && window.subviews.last === tintView
+                let visibleCandidate = window.bounds.contains(frame) && attached
+                // Keep the original strict gate. Only the diagnostic capture can show
+                // paint independently, and its painted flag stays false by design.
+                painted = !paintOnly && hitPreserved && visibleCandidate
+                tintView.isHidden = !(visibleCandidate && (paintOnly || painted))
+            } else {
+                tintView.isHidden = true
+            }
+            let trace = "forced=\(paintOnly) appeared=\(canShowTint) tabBarHidden=\(tabBar.isHidden) dismissing=\(isBeingDismissed) modal=\(modalPresented) validAnchor=\(validAnchor) frame=\(frameInWindow) hitBefore=\(hitBefore) hitAfter=\(hitAfter) sameHit=\(sameHit) attached=\(attached) hidden=\(tintView.isHidden)"
+            if trace != lastTrace {
+                print("UIKIT_DIAGNOSTIC \(trace)")
+                lastTrace = trace
+            }
+        }
+        let mode = recolorProminent ? (paintOnly ? "diagnostic-paint" : "anchored") : "reference"
+        let anchorInWindow = source.map { view.convert($0, to: window) }
+        let info = "mode=\(mode) window=\(window.bounds) scene=\(scene.convert(scene.bounds, to: window)) sceneSafe=\(scene.safeAreaInsets) bar=\(tabBar.convert(tabBar.bounds, to: window)) source=\(String(describing: anchorInWindow)) painted=\(painted) hitPreserved=\(hitPreserved)"
+        if lastMetrics != info {
+            print("UIKIT_PROBE \(info)")
+            lastMetrics = info
+        }
+    }
+
+}
+

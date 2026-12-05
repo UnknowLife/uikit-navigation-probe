@@ -1,0 +1,39 @@
+name: UIKit navigation probe
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        description: Focused diagnosis or portrait screenshot matrix
+        default: diagnosis
+        options:
+          - diagnosis
+          - matrix
+permissions:
+  contents: read
+concurrency:
+  group: uikit-probe
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/main' }}
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      PROBE_PROFILE: ${{ inputs.profile }}
+      UIKIT_LOG_PREVIEWS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up the screenshot checker
+        run: |
+          python3 -m venv "$RUNNER_TEMP/probe-venv"
+          "$RUNNER_TEMP/probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
+      - name: Capture the virtual iPhone
+        run: bash ci-capture.sh "$RUNNER_TEMP/probe-results" "$PROBE_PROFILE"
+      - name: Evaluate screenshots and print limited previews
+        if: ${{ always() && !cancelled() }}
+        run: |
+          test -d "$RUNNER_TEMP/probe-results"
+          "$RUNNER_TEMP/probe-venv/bin/python" report.py "$RUNNER_TEMP/probe-results" "$PROBE_PROFILE"
