@@ -3,7 +3,7 @@ set -euo pipefail
 
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 profile=${2:-diagnosis}
-[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.1 diagnosis" >&2; exit 2; }
+[[ "$profile" == diagnosis ]] || { echo "This branch runs only the focused iOS 27.2 diagnosis" >&2; exit 2; }
 mkdir -p "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 tmp=$(mktemp -d)
@@ -12,26 +12,35 @@ trap 'rm -rf -- "$tmp"' EXIT
 # Fail closed: do not fall back to another Xcode, runtime or simulator.
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 probe_python="${PROBE_PYTHON:-python3}"
-[[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_1_UNAVAILABLE"; exit 1; }
+[[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_2_UNAVAILABLE"; exit 1; }
 xcodebuild -version | tee "$out/xcode.txt"
-grep -Fxq 'Xcode 27.1' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
+grep -Fxq 'Xcode 27.2' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
 sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
 printf '%s\n' "$sdk_version" | tee -a "$out/xcode.txt"
-[[ "$sdk_version" == 27.1 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
+[[ "$sdk_version" == 27.2 ]] || { echo "UNEXPECTED_SIMULATOR_SDK"; exit 1; }
 xcrun simctl list devices available --json > "$out/available-devices.json"
 python3 - "$out/available-devices.json" > "$out/selected.tsv" <<'PY'
 import json
 import sys
 
-runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
 with open(sys.argv[1]) as f:
-    devices = json.load(f)["devices"].get(runtime, [])
-phones = [device for device in devices
-          if device.get("isAvailable") and device["name"].startswith("iPhone")]
+    inventory = json.load(f)["devices"]
+devices = inventory.get(runtime, [])
+# Only accept conventional single-display phone models.
+def classical(device):
+    return device.get("isAvailable") and device["name"].startswith("iPhone") and "duo" not in device["name"].lower()
+
+print("CLASSIC_INVENTORY: " + json.dumps({
+    version: [d["name"] for d in entries if classical(d)]
+    for version, entries in inventory.items()
+    if any(classical(d) for d in entries)
+}, sort_keys=True), file=sys.stderr)
+medium = ("iPhone Air", "iPhone 17", "iPhone 17 Pro", "iPhone 18 Pro", "iPhone 16 Pro", "iPhone 16")
+phones = [device for device in devices if classical(device) and device["name"] in medium]
 if not phones:
-    raise SystemExit("NO_PRECONFIGURED_IPHONE_IOS_27_1")
-device = min(phones, key=lambda d: (d["name"] != "iPhone Duo",
-                                   d["state"] != "Booted", d["name"], d["udid"]))
+    raise SystemExit("NO_PRECONFIGURED_MEDIUM_CLASSIC_IPHONE_IOS_27_2")
+device = min(phones, key=lambda d: (medium.index(d["name"]), d["state"] != "Booted", d["udid"]))
 # Keep the capture key expected by the existing focused screenshot reporter.
 print("medium", device["name"], device["udid"], runtime, sep="\t")
 PY
@@ -79,15 +88,6 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
 /usr/bin/codesign --verify --strict "$app"
 /usr/bin/codesign --verify --strict "$control"
 
-capture_display=
-capture_screen() {
-  local id=$1 path=$2 display=$3
-  if [[ -n "$display" ]]; then
-    limited 15 xcrun simctl io "$id" screenshot "--display=$display" "$path"
-  else
-    limited 15 xcrun simctl io "$id" screenshot "$path"
-  fi
-}
 
 test_install() {
   local id=$1 model=$2 stock_ok=0 shot="$out/install-control.png"
@@ -117,8 +117,7 @@ test_install() {
     return 1
   fi
   echo "CONTROL_LAUNCH_PASSED $model"
-  limited 15 xcrun simctl io "$id" enumerate > "$out/simulator-displays.log" 2>&1 || :
-  local i candidate
+  local i
   for ((i=0; i<30; i++)); do
     if grep -Fxq 'CONTROL_VIEW_DID_APPEAR' "$out/install-control.log" 2>/dev/null; then break; fi
     sleep 1
@@ -130,12 +129,7 @@ test_install() {
   echo "CONTROL_VIEW_DID_APPEAR $model"
   for i in 1 2 3 4; do
     sleep 2
-    # iPhone Duo can default to its inactive inner screen. Select the outer
-    # display first, and only retain a display whose pixels prove it is active.
-    candidate=
-    if [[ "$model" == "iPhone Duo" && $((i % 2)) -eq 1 ]]; then candidate=1; fi
-    echo "CONTROL_SCREENSHOT_ATTEMPT $model display=${candidate:-default}"
-    if ! capture_screen "$id" "$shot" "$candidate"; then
+    if ! limited 15 xcrun simctl io "$id" screenshot "$shot"; then
       echo "CONTROL_SCREENSHOT_FAILED $model attempt=$i"
       continue
     fi
@@ -154,8 +148,7 @@ with Image.open(sys.argv[1]) as screenshot:
         raise SystemExit("Control app is not visibly rendered")
 PY
     then
-      capture_display=$candidate
-      echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i display=${capture_display:-default}"
+      echo "CONTROL_SCREENSHOT_PASSED $model attempt=$i"
       limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
       [[ "$stock_ok" -eq 1 ]]
       return
@@ -171,7 +164,7 @@ capture() {
   xcrun simctl ui "$id" appearance "$theme" || return 1
   xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
-  if [[ "$mode" == diagnostic-paint ]]; then args=(--anchored --diagnostic-paint); fi
+  if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
   xcrun simctl launch --stdout="$prefix.log" --stderr="$prefix.stderr.log" "$id" "$bundle" "${args[@]}" || return 1
   for ((ready=0; ready<max_wait; ready++)); do
     if grep -Fxq 'UIKIT_CAPTURE_READY' "$prefix.log" 2>/dev/null &&
@@ -180,7 +173,7 @@ capture() {
   done
   # The geometry marker precedes the compositor screenshot; allow a committed frame.
   sleep 1
-  capture_screen "$id" "$prefix.png" "$capture_display" || return 1
+  limited 20 xcrun simctl io "$id" screenshot "$prefix.png" || return 1
   if [[ "$ready" -eq "$max_wait" ]]; then
     echo "NO_SETTLED_CAPTURE $name $theme $mode" | tee -a "$out/capture.log"
     return 1
@@ -215,7 +208,7 @@ fi
 echo "PROBE_INSTALL_PASSED $model"
 xcrun simctl status_bar "$id" override --time "9:41" || :
 fail=0
-for mode in reference anchored diagnostic-paint; do
+for mode in reference anchored diagnostic-paint diagnostic-scene; do
   if ! capture "$id" light "$mode" "$size"; then fail=1; fi
 done
 exit "$fail"

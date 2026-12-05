@@ -29,7 +29,7 @@ runtimes = []
 for runtime, entries in devices.items():
     ver = re.search(r"\.iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
     if not ver or int(ver[1]) != 27: continue
-    by_name = {v["name"]: v for v in entries if v.get("isAvailable") and v["name"].startswith("iPhone")}
+    by_name = {v["name"]: v for v in entries if v.get("isAvailable") and v["name"].startswith("iPhone") and "duo" not in v["name"].lower()}
     if by_name:
         runtimes.append((sum(any(n in by_name for n in names) for names in families.values()),
                          tuple(int(v or "0") for v in ver.groups()), runtime, by_name))

@@ -104,7 +104,10 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
     private var canShowTint = false
     private var lastTrace: String?
     // Isolated diagnostic only. This mode cannot pass acceptance.
-    private let paintOnly = ProcessInfo.processInfo.arguments.contains("--diagnostic-paint")
+    private let paintInScene = ProcessInfo.processInfo.arguments.contains("--diagnostic-scene")
+    private var paintOnly: Bool {
+        paintInScene || ProcessInfo.processInfo.arguments.contains("--diagnostic-paint")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -194,7 +197,14 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
             var sameHit = false
             var attached = false
             if (lifecycleReady || paintOnly), validAnchor, let source {
-                let frame = view.convert(source, to: window)
+                let anchor = view.convert(source, to: window)
+                // Diagnostic control only: same layer, same size and same window,
+                // away from the tab bar. This never changes the native geometry.
+                let frame = paintInScene
+                    ? CGRect(x: window.bounds.midX - anchor.width / 2,
+                             y: window.bounds.midY - anchor.height / 2,
+                             width: anchor.width, height: anchor.height)
+                    : anchor
                 let center = CGPoint(x: frame.midX, y: frame.midY)
                 let originalHit = window.hitTest(center, with: nil)
                 frameInWindow = frame
@@ -228,7 +238,7 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
                 lastTrace = trace
             }
         }
-        let mode = recolorProminent ? (paintOnly ? "diagnostic-paint" : "anchored") : "reference"
+        let mode = recolorProminent ? (paintInScene ? "diagnostic-scene" : (paintOnly ? "diagnostic-paint" : "anchored")) : "reference"
         let anchorInWindow = source.map { view.convert($0, to: window) }
         let info = "mode=\(mode) window=\(window.bounds) scene=\(scene.convert(scene.bounds, to: window)) sceneSafe=\(scene.safeAreaInsets) bar=\(tabBar.convert(tabBar.bounds, to: window)) source=\(String(describing: anchorInWindow)) painted=\(painted) hitPreserved=\(hitPreserved)"
         if lastMetrics != info {

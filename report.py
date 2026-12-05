@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import runpy
 import sys
 from pathlib import Path
@@ -67,7 +68,26 @@ def main(directory, profile):
         normal = check_pairs(directory)
         if set(normal) != set(stems):
             missing.append("Unexpected or incomplete acceptance cases")
+    # Optional test-only control. Sample the identical tint layer off the system bar.
+    scene_control = {}
+    scene_log = directory / "medium-light-diagnostic-scene.log"
+    if scene_log.exists():
+        try:
+            _, window, _ = frame_from_log(scene_log, "diagnostic-scene")
+            lines = scene_log.read_text().splitlines()
+            trace = next((line for line in reversed(lines) if line.startswith("UIKIT_DIAGNOSTIC ")), "")
+            m = re.search(r"frame=\(([-.\d]+), ([-.\d]+), ([-.\d]+), ([-.\d]+)\)", trace)
+            if "UIKIT_CAPTURE_READY" not in lines or not m or "attached=true hidden=false" not in trace:
+                raise ValueError("Scene control did not reach stable visible state")
+            frame = tuple(map(float, m.groups()))
+            scene_control = dict(trace=trace, frame=frame, **sample_luminance(
+                directory / "medium-light-diagnostic-scene.png", frame, window))
+            scene_control["reference_at_same_position"] = sample_luminance(
+                directory / "medium-light-reference.png", frame, window)
+        except (OSError, ValueError) as error:
+            missing.append(f"diagnostic-scene: {error}")
     print(json.dumps({"profile": profile, "cases": diagnosis, "normal_checks": normal,
+                      "scene_control": scene_control,
                       "incomplete": missing}, indent=2))
     if missing:
         return 2
