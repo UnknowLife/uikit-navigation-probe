@@ -2,7 +2,7 @@ name: UIKit navigation probe
 on:
   push:
     branches:
-      - spike/fresh-ios-simulator-diagnosis
+      - spike/ios-27-0-runtime-diagnosis
   workflow_dispatch:
     inputs:
       profile:
@@ -19,12 +19,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   capture:
-    if: ${{ github.event.repository.private == false && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/fresh-ios-simulator-diagnosis') }}
+    if: ${{ github.event.repository.private == false && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/spike/ios-27-0-runtime-diagnosis') }}
     runs-on: xcode-27
     timeout-minutes: 10
     env:
       PROBE_PROFILE: ${{ inputs.profile || 'diagnosis' }}
       UIKIT_LOG_PREVIEWS: '1'
+      PROBE_IOS_MINOR: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

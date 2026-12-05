@@ -18,7 +18,7 @@ xcrun --sdk iphonesimulator --show-sdk-version | tee -a "$out/xcode.txt"
 xcrun simctl list devices available --json > "$out/available-devices.json"
 xcrun simctl list devicetypes --json > "$out/device-types.json"
 python3 - "$out/available-devices.json" "$out/device-types.json" > "$out/device-plan.tsv" <<'PY'
-import json,re,sys
+import json,os,re,sys
 
 devices = json.load(open(sys.argv[1]))["devices"]
 type_by_name = {d["name"]: d["identifier"] for d in json.load(open(sys.argv[2]))["devicetypes"]}
@@ -31,11 +31,13 @@ runtimes = []
 for runtime, entries in devices.items():
     ver = re.search(r"\.iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
     if not ver or int(ver[1]) != 27: continue
+    required_minor = os.environ.get("PROBE_IOS_MINOR")
+    if required_minor is not None and int(ver[2]) != int(required_minor): continue
     by_name = {v["name"]: v for v in entries if v.get("isAvailable") and v["name"].startswith("iPhone")}
     if by_name:
         runtimes.append((sum(any(n in by_name for n in names) for names in families.values()),
                          tuple(int(v or "0") for v in ver.groups()), runtime, by_name))
-if not runtimes: raise SystemExit("No usable iOS 27 simulator found")
+if not runtimes: raise SystemExit("No usable requested iOS 27 runtime found")
 _, _, runtime, by_name = max(runtimes, key=lambda x: (x[0],x[1]))
 planned = set()
 for family, names in families.items():
