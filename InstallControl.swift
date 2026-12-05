@@ -19,7 +19,8 @@ final class InstallControlScene: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         let controller = UIViewController()
-        controller.view.backgroundColor = .systemBackground
+        // A distinct capture marker, independent of any navigation or glass rendering.
+        controller.view.backgroundColor = UIColor(red: 0.70, green: 0.16, blue: 0.76, alpha: 1)
         window.rootViewController = controller
         self.window = window
         window.makeKeyAndVisible()

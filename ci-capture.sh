@@ -10,7 +10,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
 # Fail closed: do not fall back to another Xcode, runtime or simulator.
-export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+probe_python="${PROBE_PYTHON:-python3}"
 [[ -d "$DEVELOPER_DIR" ]] || { echo "XCODE_27_1_UNAVAILABLE"; exit 1; }
 xcodebuild -version | tee "$out/xcode.txt"
 grep -Fxq 'Xcode 27.1' "$out/xcode.txt" || { echo "UNEXPECTED_XCODE_VERSION"; exit 1; }
@@ -79,7 +80,7 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$sdk" \
 /usr/bin/codesign --verify --strict "$control"
 
 test_install() {
-  local id=$1 model=$2 stock_ok=0
+  local id=$1 model=$2 stock_ok=0 shot="$out/install-control.png"
   echo "STOCK_LAUNCH_START $model"
   if limited 30 xcrun simctl launch "$id" com.apple.Preferences; then
     stock_ok=1
@@ -94,12 +95,40 @@ test_install() {
     return 1
   fi
   echo "CONTROL_INSTALL_PASSED $model"
-  limited 15 xcrun simctl get_app_container "$id" "$control_bundle" app >/dev/null || return 1
+  if ! limited 30 xcrun simctl get_app_container "$id" "$control_bundle" app >/dev/null; then
+    echo "CONTROL_CONTAINER_FAILED $model"
+    return 1
+  fi
   if ! limited 30 xcrun simctl launch "$id" "$control_bundle"; then
     echo "CONTROL_LAUNCH_FAILED $model"
     return 1
   fi
   echo "CONTROL_LAUNCH_PASSED $model"
+  sleep 2
+  if ! limited 20 xcrun simctl io "$id" screenshot "$shot"; then
+    echo "CONTROL_SCREENSHOT_FAILED $model"
+    return 1
+  fi
+  if ! "$probe_python" - "$shot" <<'PY'
+import sys
+from PIL import Image
+
+with Image.open(sys.argv[1]) as screenshot:
+    pixels = screenshot.convert("RGB")
+    w, h = pixels.size
+    # All nine central points must show the control app's distinct solid color.
+    samples = [pixels.getpixel((round(w*x), round(h*y)))
+               for x in (0.4, 0.5, 0.6) for y in (0.4, 0.5, 0.6)]
+    print(f"CONTROL_PIXELS {w}x{h}: {samples}")
+    if not all(r >= 135 and b >= 135 and r > g + 55 and b > g + 55
+               for r, g, b in samples):
+        raise SystemExit("Control app is not visibly rendered")
+PY
+  then
+    echo "CONTROL_PIXELS_FAILED $model"
+    return 1
+  fi
+  echo "CONTROL_SCREENSHOT_PASSED $model"
   limited 10 xcrun simctl terminate "$id" "$control_bundle" || :
   [[ "$stock_ok" -eq 1 ]]
 }

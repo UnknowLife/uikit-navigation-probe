@@ -1,0 +1,23 @@
+workflows:
+  uikit-probe:
+    name: UIKit navigation probe (iOS 27.1)
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Set up the screenshot checker
+        script: |
+          set -e
+          python3 -m venv "$CM_BUILD_DIR/.probe-venv"
+          "$CM_BUILD_DIR/.probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
+      - name: Verify the simulator and run the existing diagnosis
+        script: |
+          set -e
+          export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"
+          bash ci-capture.sh "$CM_BUILD_DIR/probe-results" diagnosis
+          "$PROBE_PYTHON" report.py "$CM_BUILD_DIR/probe-results" diagnosis
+    artifacts:
+      - probe-results/*.png
+      - probe-results/*.log
+      - probe-results/xcode.txt
