@@ -224,21 +224,22 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
                 let originalHit = window.hitTest(center, with: nil)
                 frameInWindow = frame
                 hitBefore = originalHit != nil
-                tintView.frame = frame
+                // Keep the original bounds in window coordinates; only move the rendering host.
+                tintView.frame = window.convert(frame, to: view)
                 tintView.layer.cornerRadius = frame.width / 2
                 tintGlyph.frame = tintView.bounds
-                if tintView.superview !== window {
-                    window.addSubview(tintView)
+                if tintView.superview !== view {
+                    view.addSubview(tintView)
                 }
-                if window.subviews.last !== tintView {
-                    window.bringSubviewToFront(tintView)
+                if view.subviews.last !== tintView {
+                    view.bringSubviewToFront(tintView)
                 }
                 tintView.isHidden = false
                 let finalHit = window.hitTest(center, with: nil)
                 hitAfter = finalHit != nil
                 sameHit = originalHit === finalHit
                 hitPreserved = hitBefore && sameHit
-                attached = tintView.window === window && window.subviews.last === tintView
+                attached = tintView.window === window && view.subviews.last === tintView
                 let visibleCandidate = window.bounds.contains(frame) && attached
                 // Keep the original strict gate. Only the diagnostic capture can show
                 // paint independently, and its painted flag stays false by design.
