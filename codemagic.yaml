@@ -11,7 +11,7 @@ workflows:
           set -e
           python3 -m venv "$CM_BUILD_DIR/.probe-venv"
           "$CM_BUILD_DIR/.probe-venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps Pillow==13.0.0
-      - name: Verify the simulator and compare rendering paths
+      - name: Verify the simulator and verify the initialization fix
         script: |
           set -e
           export PROBE_PYTHON="$CM_BUILD_DIR/.probe-venv/bin/python"

@@ -24,10 +24,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         let arguments = ProcessInfo.processInfo.arguments
-        let controller = ReferenceController()
-        let wasLoaded = controller.isViewLoaded
-        controller.recolorProminent = arguments.contains("--anchored")
-        print("UIKIT_SETUP loadedAfterInit=\(wasLoaded) recolorRequested=\(controller.recolorProminent)")
+        let controller = ReferenceController(recolorProminent: arguments.contains("--anchored"))
+        print("UIKIT_SETUP loadedAfterInit=\(controller.isViewLoaded) recolorRequested=\(controller.recolorProminent)")
         fflush(nil)
         window.rootViewController = controller
         self.window = window
@@ -122,7 +120,15 @@ private final class ProbeSceneController: UIViewController {
 }
 
 private final class ReferenceController: UITabBarController, UITabBarControllerDelegate {
-    var recolorProminent = false
+    let recolorProminent: Bool
+
+    init(recolorProminent: Bool) {
+        // UIKit can load the tab controller's view from its initializer.
+        self.recolorProminent = recolorProminent
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
     private let compareRendering = ProcessInfo.processInfo.arguments.contains("--render-compare")
     private let traceLegacy = ProcessInfo.processInfo.arguments.contains("--trace-legacy")
     private var lastMetrics: String?

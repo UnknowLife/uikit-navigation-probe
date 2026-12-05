@@ -6,7 +6,8 @@ from statistics import median
 
 from PIL import Image
 
-prefix, mode = sys.argv[1:]
+prefix, mode = sys.argv[1:3]
+verify = "--verify" in sys.argv[3:]
 log = Path(prefix + ".log").read_text()
 num = r"([-+]?\d+(?:\.\d+)?)"
 rect_regex = rf"\({num}, {num}, {num}, {num}\)"
@@ -19,7 +20,9 @@ regions = {
     for key, *rect in re.findall(rf"^UIKIT_SAMPLE settled (\S+) {rect_regex}$", log, re.M)
 }
 targets = ("A", "B", "C", "D") if mode == "render-compare" else ("legacy",)
-expected = (31, 194, 92) if mode == "render-compare" else (219, 56, 31)
+expected = {"render-compare": (31, 194, 92),
+            "anchored": (173, 38, 209),
+            "diagnostic-paint": (219, 56, 31)}[mode]
 
 def inspect(path):
     frame = Image.open(path).convert("RGB")
@@ -37,6 +40,7 @@ def inspect(path):
     if max(abs(x-y) for x,y in zip(result, expected)) > 25:
         raise ValueError(f"{path}: wrong marker pixels {result} expected {expected}")
     print(f"{Path(path).name} {frame.size}, calibrated marker RGB {result}")
+    values = {}
     for key in targets:
         # Sample four interior strips away from the white symbol.
         strips = ([(.65, .25, .92, .75)] if key == "A" else
@@ -46,8 +50,10 @@ def inspect(path):
         light = list(crop(key, (.32, .32, .68, .68)).get_flattened_data())
         white = sum(min(rgb) >= 235 for rgb in light) / len(light)
         print(f"  {key} {regions[key]}: black={black:.3%}; central white={white:.3%}")
+        values[key] = (black, white)
+    return values
 
-inspect(prefix + ".png")
+values = inspect(prefix + ".png")
 hierarchy = Path(prefix + "-hierarchy.png")
 if hierarchy.is_file():
     try:
@@ -57,3 +63,31 @@ if hierarchy.is_file():
         print(f"Hierarchy snapshot not calibrated: {exc}")
 else:
     print("No hierarchy snapshot was produced")
+
+if verify:
+    import runpy
+    checker = runpy.run_path(str(Path(__file__).with_name("check-anchored-color.py")))
+    get_frame = checker["frame_from_log"]
+    reference_prefix = prefix.removesuffix("-anchored") + "-reference"
+    frame, window, result = get_frame(Path(prefix + ".log"), "anchored")
+    ref_frame, ref_window, reference = get_frame(Path(reference_prefix + ".log"), "reference")
+    if window != ref_window or frame != ref_frame:
+        raise SystemExit(f"Native source moved: {ref_frame} -> {frame}")
+    # Exact same content scene and safe area as the untinted reference.
+    middle = lambda line: line.split(" scene=", 1)[1].split(" source=", 1)[0]
+    if middle(result) != middle(reference):
+        raise SystemExit("Scene, safe area or tab bar frame changed")
+    if "painted=true hitPreserved=true" not in result:
+        raise SystemExit("Normal lifecycle and synthetic native hit guard did not pass")
+    black, white = values["legacy"]
+    if black < 0.99 or not 0.02 <= white <= 0.5:
+        raise SystemExit("Black fill or contrasting white symbol did not render")
+    color = (31, 143, 219)
+    with Image.open(reference_prefix + ".png") as image:
+        pixels = image.convert("RGB")
+        pixels.thumbnail((210, 460))
+        matched = sum(all(abs(a-b) <= 23 for a,b in zip(p, color))
+                      for p in pixels.get_flattened_data())
+        if matched < 30:
+            raise SystemExit("Wrong reference screenshot")
+    print("VERIFIED: same native geometry, black pixels, white glyph, and synthetic hit guard")

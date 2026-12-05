@@ -165,8 +165,8 @@ capture() {
   xcrun simctl terminate "$id" "$bundle" >/dev/null 2>&1 || :
   local args=("--$mode")
   if [[ "$mode" == diagnostic-paint || "$mode" == diagnostic-scene ]]; then args=(--anchored "--$mode"); fi
-  if [[ "$mode" == diagnostic-paint ]]; then args+=(--trace-legacy); fi
-  if [[ "$mode" == diagnostic-paint || "$mode" == render-compare ]]; then
+  if [[ "$mode" == anchored ]]; then args+=(--trace-legacy); fi
+  if [[ "$mode" == anchored || "$mode" == render-compare ]]; then
     readiness=UIKIT_SAMPLE_READY
     capture_hierarchy=1
     local container
@@ -222,7 +222,13 @@ fi
 echo "PROBE_INSTALL_PASSED $model"
 xcrun simctl status_bar "$id" override --time "9:41" || :
 fail=0
-for mode in diagnostic-paint render-compare; do
-  if ! capture "$id" light "$mode" "$size"; then fail=1; fi
+for theme in light dark; do
+  for mode in reference anchored; do
+    if ! capture "$id" "$theme" "$mode" "$size"; then fail=1; fi
+  done
+  if [[ "$fail" -eq 0 ]]; then
+    "$probe_python" "$src/render-evidence.py" "$out/$size-$theme-anchored" anchored --verify \
+      | tee -a "$out/$size-$theme-verification-samples.txt" || fail=1
+  fi
 done
 exit "$fail"
