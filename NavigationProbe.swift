@@ -322,6 +322,35 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
         recordGeometryAndAppearance()
     }
 
+    // Experimental fixture: try inheriting UIKit's original animation rather than
+    // synthesizing scale or intercepting the touch. No private class names or keys.
+    private func coAnimatedHost(for hit: UIView?, anchor: CGRect, root: UIView) -> UIView? {
+        guard let hit, hit.isDescendant(of: root) else { return nil }
+        func matches(_ layer: CALayer) -> Bool {
+            let frame = layer.convert(layer.bounds, to: root.layer)
+            return abs(frame.minX - anchor.minX) <= 0.5 &&
+                   abs(frame.minY - anchor.minY) <= 0.5 &&
+                   abs(frame.width - anchor.width) <= 0.5 &&
+                   abs(frame.height - anchor.height) <= 0.5
+        }
+        var outer: CALayer?
+        var next: CALayer? = hit.layer
+        while let layer = next, layer !== root.layer {
+            if matches(layer) { outer = layer }
+            next = layer.superlayer
+        }
+        let matchesAtBoundary = (outer?.sublayers ?? []).filter { matches($0) }
+        guard matchesAtBoundary.count == 1,
+              let owner = matchesAtBoundary.first?.delegate as? UIView,
+              owner.layer === matchesAtBoundary.first,
+              owner.isDescendant(of: root) else {
+            print("PRESS_HOST_UNAVAILABLE count=\(matchesAtBoundary.count) outer=\(outer != nil)")
+            return nil
+        }
+        print("PRESS_HOST_RESOLVED")
+        return (owner as? UIVisualEffectView)?.contentView ?? owner
+    }
+
     private func recordGeometryAndAppearance() {
         guard let scene = selectedViewController?.viewIfLoaded, let window = view.window else { return }
         // UITab exposes its public popover source geometry, including the native prominent item.
@@ -354,21 +383,20 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
                 frameInWindow = frame
                 hitBefore = originalHit != nil
                 // Keep the original bounds in window coordinates; only move the rendering host.
-                tintView.frame = window.convert(frame, to: view)
-                tintView.layer.cornerRadius = frame.width / 2
+                let host = ProcessInfo.processInfo.arguments.contains("--interaction-check")
+                    ? coAnimatedHost(for: originalHit, anchor: source, root: view) ?? view
+                    : view
+                tintView.frame = window.convert(frame, to: host)
+                tintView.layer.cornerRadius = tintView.bounds.width / 2
                 tintGlyph.frame = tintView.bounds
-                if tintView.superview !== view {
-                    view.addSubview(tintView)
-                }
-                if view.subviews.last !== tintView {
-                    view.bringSubviewToFront(tintView)
-                }
+                if tintView.superview !== host { host.addSubview(tintView) }
+                if host.subviews.last !== tintView { host.bringSubviewToFront(tintView) }
                 tintView.isHidden = false
                 let finalHit = window.hitTest(center, with: nil)
                 hitAfter = finalHit != nil
                 sameHit = originalHit === finalHit
                 hitPreserved = hitBefore && sameHit
-                attached = tintView.window === window && view.subviews.last === tintView
+                attached = tintView.window === window && host.subviews.last === tintView
                 let visibleCandidate = window.bounds.contains(frame) && attached
                 // Keep the original strict gate. Only the diagnostic capture can show
                 // paint independently, and its painted flag stays false by design.
