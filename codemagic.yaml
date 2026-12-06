@@ -61,3 +61,18 @@ workflows:
       - probe-interactions/*.json
       - probe-interactions/*.xcresult
       - probe-interactions/screenshots/**/*
+
+  uikit-plus-press-diagnosis:
+    name: UIKit Plus press recording (iPhone Air)
+    instance_type: mac_mini_m2
+    max_build_duration: 18
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Record native Plus press and release
+        script: PROBE_PLUS_PRESS=1 bash ci-ui-interactions.sh "$CM_BUILD_DIR/probe-interactions"
+    artifacts:
+      - probe-interactions/*.log
+      - probe-interactions/*.json
+      - probe-interactions/*.mp4
+      - probe-interactions/screenshots/**/*
