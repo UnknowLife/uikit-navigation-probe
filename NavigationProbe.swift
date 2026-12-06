@@ -383,9 +383,10 @@ private final class ReferenceController: UITabBarController, UITabBarControllerD
                 frameInWindow = frame
                 hitBefore = originalHit != nil
                 // Keep the original bounds in window coordinates; only move the rendering host.
-                let host = ProcessInfo.processInfo.arguments.contains("--interaction-check")
-                    ? coAnimatedHost(for: originalHit, anchor: source, root: view) ?? view
-                    : view
+                let matchedHost = ProcessInfo.processInfo.arguments.contains("--interaction-check")
+                    ? coAnimatedHost(for: originalHit, anchor: source, root: view)
+                    : nil
+                let host: UIView = matchedHost ?? view
                 tintView.frame = window.convert(frame, to: host)
                 tintView.layer.cornerRadius = tintView.bounds.width / 2
                 tintGlyph.frame = tintView.bounds
