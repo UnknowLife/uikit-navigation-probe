@@ -1,0 +1,41 @@
+name: Native alternate icon A-B (synthetic)
+on:
+  push:
+    branches: [qa/native-icon-ab]
+    paths: ['.github/workflows/native-icon-ab.yml', 'icon-comparison/**']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: xcode-27
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['27.1', '27.2']
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.version }}.app/Contents/Developer
+      IOS_RUNTIME: '27.0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and run both native icon configurations
+        run: bash icon-comparison/run.sh "$RUNNER_TEMP/icon-results"
+      - name: Keep neutral screenshots and icon registration in unbilled job logs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ -d icon-results ]] || exit 0
+          find icon-results -name bundle-info.json | while IFS= read -r json; do
+            echo "BUNDLE ${json}"
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("CFBundleIcons"))' "$json"
+          done
+          find icon-results -path '*/screenshots/*' -iname '*.png' | while IFS= read -r png; do
+            echo "ICON-SCREENSHOT-BEGIN $png"
+            sips -Z 480 -s format jpeg -s formatOptions 75 "$png" --out "$RUNNER_TEMP/icon-preview.jpg" >/dev/null
+            base64 -b 120 -i "$RUNNER_TEMP/icon-preview.jpg"
+            echo ICON-SCREENSHOT-END
+          done
