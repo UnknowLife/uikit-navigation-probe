@@ -52,6 +52,13 @@ if [[ "${PROBE_PLUS_PRESS:-0}" == 1 ]]; then
     -only-testing:NavigationProbeUITests/NavigationProbeUITests/testRecordsNativePlusPress \
     -resultBundlePath "$out/NavigationProbe.xcresult" 2>&1 | tee "$out/uitest.log" || status=$?
   stop_recording
+  if data=$(xcrun simctl get_app_container "$id" org.example.uikit-navigation-probe data) &&
+     [[ -s "$data/Documents/press-geometry.log" ]]; then
+    cp "$data/Documents/press-geometry.log" "$out/"
+  else
+    echo "Missing geometry trace" >&2
+    status=1
+  fi
   if [[ ! -s "$out/plus-press.mp4" ]]; then
     cat "$out/recording.log" >&2
     status=1
