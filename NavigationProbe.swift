@@ -16,13 +16,108 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+// Test fixture only: records public model and presentation geometry; never changes the tab.
+private final class PressGeometryProbeWindow: UIWindow {
+    private var displayLink: CADisplayLink?
+    private var origin: CFTimeInterval = 0
+    private var ends: CFTimeInterval = 0
+    private var snapshots: [String] = []
+    private var sampleIndex = 0
+
+    override func sendEvent(_ event: UIEvent) {
+        if event.type == .touches,
+           let controller = rootViewController as? UITabBarController,
+           let tab = controller.tab(forIdentifier: probeActionID),
+           let frame = tab.frame(in: self),
+           !frame.isNull, !frame.isEmpty {
+            if event.allTouches?.contains(where: {
+                $0.phase == .began && frame.contains($0.location(in: self))
+            }) == true {
+                finish()
+                origin = CACurrentMediaTime()
+                ends = origin + 2.5
+                sampleIndex = 0
+                let anchored = ProcessInfo.processInfo.arguments.contains("--anchored")
+                snapshots = ["MODE=\(anchored ? "circle" : "system") anchor=\(frame)"]
+                sample()
+                let link = CADisplayLink(target: self, selector: #selector(sample))
+                displayLink = link
+                link.add(to: .main, forMode: .common)
+            }
+            if displayLink != nil, event.allTouches?.contains(where: {
+                $0.phase == .ended || $0.phase == .cancelled
+            }) == true {
+                snapshots.append("LIFT \(CACurrentMediaTime() - origin)")
+                ends = min(ends, CACurrentMediaTime() + 0.35)
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    @objc private func sample() {
+        let now = CACurrentMediaTime()
+        guard now < ends, let controller = rootViewController as? UITabBarController,
+              let root = controller.viewIfLoaded,
+              let tab = controller.tab(forIdentifier: probeActionID),
+              let anchor = tab.frame(in: root),
+              !anchor.isEmpty, !anchor.isNull else {
+            finish()
+            return
+        }
+        sampleIndex += 1
+        let cx = anchor.midX, cy = anchor.midY
+        var entries: [String] = []
+        func report(_ layer: CALayer, path: String, depth: Int) {
+            guard depth < 22, !layer.isHidden else { return }
+            let model = layer.convert(layer.bounds, to: root.layer)
+            let presentation = layer.presentation().flatMap { visible in
+                root.layer.presentation().map { visible.convert(visible.bounds, to: $0) }
+            } ?? model
+            if (model.contains(CGPoint(x: cx, y: cy)) || presentation.contains(CGPoint(x: cx, y: cy))),
+               model.width > anchor.width * 0.6, model.width < anchor.width * 1.6,
+               model.height > anchor.height * 0.6, model.height < anchor.height * 1.6 {
+                entries.append(String(format: "%@ M %.1f %.1f %.1f %.1f P %.1f %.1f %.1f %.1f radius %.1f opacity %.2f",
+                    path, model.minX, model.minY, model.width, model.height,
+                    presentation.minX, presentation.minY, presentation.width, presentation.height,
+                    layer.cornerRadius, layer.opacity))
+            }
+            for (i, child) in (layer.sublayers ?? []).enumerated() {
+                report(child, path: "\(path).\(i)", depth: depth + 1)
+            }
+        }
+        report(root.layer, path: "root", depth: 0)
+        if sampleIndex <= 2 || sampleIndex.isMultiple(of: 3) {
+            snapshots.append("S \(now - origin) anchor=\(anchor.width)×\(anchor.height) " + entries.joined(separator: " | "))
+        }
+    }
+
+    private func finish() {
+        displayLink?.invalidate()
+        displayLink = nil
+        guard !snapshots.isEmpty else { return }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("press-geometry.log")
+        let bytes = Data((snapshots.joined(separator: "\n") + "\nEND\n").utf8)
+        snapshots.removeAll()
+        do {
+            if !FileManager.default.fileExists(atPath: url.path) { try bytes.write(to: url) }
+            else {
+                let file = try FileHandle(forWritingTo: url)
+                defer { try? file.close() }
+                try file.seekToEnd()
+                try file.write(contentsOf: bytes)
+            }
+        } catch { print("PRESS_TRACE_ERROR \(error.localizedDescription)") }
+    }
+}
+
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: scene)
+        let window = PressGeometryProbeWindow(windowScene: scene)
         let arguments = ProcessInfo.processInfo.arguments
         let controller = ReferenceController(recolorProminent: arguments.contains("--anchored"))
         print("UIKIT_SETUP loadedAfterInit=\(controller.isViewLoaded) recolorRequested=\(controller.recolorProminent)")
