@@ -61,3 +61,33 @@ workflows:
       - probe-interactions/*.json
       - probe-interactions/*.xcresult
       - probe-interactions/screenshots/**/*
+  icon-comparison-27-1:
+    name: Native alternate icon A-B (Xcode 27.1)
+    instance_type: mac_mini_m2
+    max_build_duration: 18
+    environment:
+      xcode: '27.1'
+    scripts:
+      - name: Run both public UIKit icon paths on iOS 27.0
+        script: IOS_RUNTIME=27.0 bash icon-comparison/run.sh "$CM_BUILD_DIR/icon-results"
+    artifacts:
+      - icon-results/*.txt
+      - icon-results/*.json
+      - icon-results/*/*.json
+      - icon-results/*/*.log
+      - icon-results/*/screenshots/**/*
+  icon-comparison-27-2:
+    name: Native alternate icon A-B (Xcode 27.2)
+    instance_type: mac_mini_m2
+    max_build_duration: 18
+    environment:
+      xcode: '27.2'
+    scripts:
+      - name: Run both public UIKit icon paths on iOS 27.0
+        script: IOS_RUNTIME=27.0 bash icon-comparison/run.sh "$CM_BUILD_DIR/icon-results"
+    artifacts:
+      - icon-results/*.txt
+      - icon-results/*.json
+      - icon-results/*/*.json
+      - icon-results/*/*.log
+      - icon-results/*/screenshots/**/*
