@@ -19,6 +19,41 @@ final class NavigationProbeUITests: XCTestCase {
         app.buttons["Add"]
     }
 
+    func testRecordsNativePlusPress() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+
+        for tinted in [false, true] {
+            let mode = tinted ? "circle" : "system"
+            let app = start(tint: tinted)
+            let add = addButton(app)
+            XCTAssertTrue(add.waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(add.isHittable)
+            record("\(mode)-before")
+
+            // simctl records continuously because XCTest returns from press only
+            // after lifting the touch. These attachments are just baseline markers.
+            XCTContext.runActivity(named: "\(mode): hold Plus for 1.2 seconds") { _ in
+                add.press(forDuration: 1.2)
+            }
+            let dialog = app.alerts["Add"]
+            if dialog.exists {
+                dialog.buttons["Close"].tap()
+                XCTAssertTrue(dialog.waitForNonExistence(timeout: 8))
+            }
+            record("\(mode)-after-hold")
+
+            XCTContext.runActivity(named: "\(mode): tap Plus") { _ in
+                add.tap()
+            }
+            XCTAssertTrue(dialog.waitForExistence(timeout: 8))
+            dialog.buttons["Close"].tap()
+            XCTAssertTrue(dialog.waitForNonExistence(timeout: 8))
+            record("\(mode)-after-tap")
+            app.terminate()
+        }
+    }
+
     func testNativeTabsAndPlusModal() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
